@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import LandingHero from '../components/landing/LandingHero';
 
 const PREVIEW_COMPANIES = [
@@ -235,6 +236,7 @@ function LandingPage({ heroStats, previewFeedItems, authMode, setAuthMode, authF
             </label>
           )}
           <button type="submit">{authMode === 'login' ? 'Sign in' : 'Create account'}</button>
+          {authMode === 'login' && <Link to="/forgot-password">Forgot password?</Link>}
         </form>
 
         {authMessage && <p className="auth-message" role="status" aria-live="polite">{authMessage}</p>}

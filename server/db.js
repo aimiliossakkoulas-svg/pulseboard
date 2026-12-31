@@ -2,23 +2,38 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { Pool } from 'pg';
+import 'dotenv/config';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const fallbackStorePath = process.env.STORE_FILE_PATH || path.join(__dirname, 'data', 'store.json');
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/socialdb'
-});
+const databaseConfig = process.env.DATABASE_URL
+  ? { connectionString: process.env.DATABASE_URL }
+  : process.env.PGHOST
+    ? {
+        host: process.env.PGHOST,
+        port: process.env.PGPORT ? Number(process.env.PGPORT) : 5432,
+        user: process.env.PGUSER,
+        password: process.env.PGPASSWORD,
+        database: process.env.PGDATABASE,
+        ssl: process.env.PGSSLMODE && process.env.PGSSLMODE !== 'disable'
+          ? { rejectUnauthorized: false }
+          : undefined
+      }
+    : { connectionString: 'postgresql://postgres:postgres@localhost:5432/socialdb' };
+const pool = new Pool(databaseConfig);
 
 const memoryStore = {
   users: [],
   posts: [],
-  sessions: []
+  sessions: [],
+  passwordResetTokens: []
 };
 
 let databaseReady = false;
 let usingMemoryFallback = false;
+let memoryTransaction = Promise.resolve();
 
 function loadMemoryStore() {
   try {
@@ -40,6 +55,9 @@ function loadMemoryStore() {
     }
     if (Array.isArray(parsed.sessions)) {
       memoryStore.sessions = parsed.sessions;
+    }
+    if (Array.isArray(parsed.passwordResetTokens)) {
+      memoryStore.passwordResetTokens = parsed.passwordResetTokens;
     }
   } catch (error) {
     console.warn('Unable to load fallback auth/post store.');
@@ -66,7 +84,8 @@ function persistMemoryStore() {
           ...existing,
           users: memoryStore.users,
           posts: memoryStore.posts,
-          sessions: memoryStore.sessions
+          sessions: memoryStore.sessions,
+          passwordResetTokens: memoryStore.passwordResetTokens
         },
         null,
         2
@@ -134,6 +153,18 @@ function queryMemory(text, params = []) {
     return createMemoryResult(match ? [{ id: match.id }] : []);
   }
 
+  if (normalized.includes('SELECT ID FROM USERS WHERE LOWER(EMAIL) = $1')) {
+    const [email] = params;
+    const match = memoryStore.users.find((user) => user.email.toLowerCase() === email);
+    return createMemoryResult(match ? [{ id: match.id }] : []);
+  }
+
+  if (normalized.includes('SELECT ID, NAME, EMAIL, ROLE, PASSWORD_HASH FROM USERS WHERE EMAIL = $1')) {
+    const [email] = params;
+    const match = memoryStore.users.find((user) => user.email.toLowerCase() === email);
+    return createMemoryResult(match ? [{ ...match }] : []);
+  }
+
   if (normalized.includes('INSERT INTO USERS')) {
     const [name, email, passwordHash, role] = params;
     const existing = memoryStore.users.find((user) => user.email === email);
@@ -159,6 +190,54 @@ function queryMemory(text, params = []) {
     const [email, passwordHash] = params;
     const match = memoryStore.users.find((user) => user.email === email && user.password_hash === passwordHash);
     return createMemoryResult(match ? [{ id: match.id, name: match.name, email: match.email, role: match.role }] : []);
+  }
+
+  if (normalized.includes('DELETE FROM PASSWORD_RESET_TOKENS WHERE USER_ID = $1 AND TOKEN_HASH = $2')) {
+    const [userId, tokenHash] = params;
+    const index = memoryStore.passwordResetTokens.findIndex((token) =>
+      String(token.user_id) === String(userId) && token.token_hash === tokenHash);
+    if (index === -1) return createMemoryResult([]);
+    memoryStore.passwordResetTokens.splice(index, 1);
+    persistMemoryStore();
+    return createMemoryResult([{ user_id: userId }]);
+  }
+
+  if (normalized.includes('DELETE FROM PASSWORD_RESET_TOKENS WHERE USER_ID = $1')) {
+    const [userId] = params;
+    memoryStore.passwordResetTokens = memoryStore.passwordResetTokens.filter((token) => String(token.user_id) !== String(userId));
+    persistMemoryStore();
+    return createMemoryResult([]);
+  }
+
+  if (normalized.includes('INSERT INTO PASSWORD_RESET_TOKENS')) {
+    const [tokenHash, userId, expiresAt] = params;
+    memoryStore.passwordResetTokens.push({ token_hash: tokenHash, user_id: Number(userId), expires_at: expiresAt });
+    persistMemoryStore();
+    return createMemoryResult([]);
+  }
+
+  if (normalized.includes('FROM PASSWORD_RESET_TOKENS WHERE TOKEN_HASH = $1')) {
+    const [tokenHash] = params;
+    const token = memoryStore.passwordResetTokens.find((entry) =>
+      entry.token_hash === tokenHash && new Date(entry.expires_at) > new Date());
+    return createMemoryResult(token ? [{ user_id: token.user_id }] : []);
+  }
+
+  if (normalized.includes('UPDATE USERS SET PASSWORD_HASH = $1 WHERE ID = $2')) {
+    const [passwordHash, userId] = params;
+    const user = memoryStore.users.find((entry) => String(entry.id) === String(userId));
+    if (user) {
+      user.password_hash = passwordHash;
+      persistMemoryStore();
+    }
+    return createMemoryResult(user ? [{ id: user.id }] : []);
+  }
+
+  if (normalized.includes('DELETE FROM SESSIONS WHERE USER_ID = $1')) {
+    const [userId] = params;
+    memoryStore.sessions = memoryStore.sessions.filter((session) => String(session.user_id) !== String(userId));
+    persistMemoryStore();
+    return createMemoryResult([]);
   }
 
   if (normalized.includes('SELECT ID, AUTHOR, CONTENT, CREATED_AT FROM POSTS ORDER BY CREATED_AT DESC')) {
@@ -236,5 +315,26 @@ export async function query(text, params) {
     }
 
     throw error;
+  }
+}
+
+export async function withTransaction(callback) {
+  if (usingMemoryFallback) {
+    const operation = memoryTransaction.then(() => callback(queryMemory));
+    memoryTransaction = operation.catch(() => {});
+    return operation;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await callback((text, params) => client.query(text, params));
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
   }
 }

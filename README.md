@@ -18,6 +18,17 @@ It is a PulseBoard-inspired social platform for ranked company profiles, selecti
 4. Start the frontend:
    npm run dev
 
+## Password reset by email
+
+The sign-in form links to `/forgot-password`. Reset links expire after 30 minutes and can be used once; a successful reset revokes existing sessions. The API returns the same message for known and unknown emails and never returns reset tokens.
+
+Set these variables on the **API service**:
+- `RESEND_API_KEY`: a Resend API key.
+- `EMAIL_FROM`: a verified sender, for example `PulseBoard <no-reply@your-domain.com>`.
+- `APP_BASE_URL`: the public frontend origin, for example `https://alluring-solace-production-1d29.up.railway.app`. `WEB_BASE_URL` is also accepted. The local default is `http://localhost:3000`; production requires an explicit origin.
+
+Set `VITE_API_URL` on the frontend to the public API origin, for example `https://pulseboard-production-af5d.up.railway.app`, and redeploy the frontend after changing it. For local testing, use a separate `.env` and a Resend test recipient or a verified sender/domain. No reset email is sent when the API email configuration is missing; the UI reports that email is unavailable.
+
 ## Local-First Roadmap (50 dollars/month cap)
 Use local development as the default path, then deploy a lean public stack only when needed.
 

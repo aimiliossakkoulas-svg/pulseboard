@@ -746,6 +746,15 @@ select {
   margin: 0;
 }
 
+.auth-error {
+  color: var(--danger);
+  margin: 0;
+}
+
+.auth-panel a {
+  color: var(--accent-blue);
+}
+
 .spotlight {
   display: flex;
   justify-content: space-between;

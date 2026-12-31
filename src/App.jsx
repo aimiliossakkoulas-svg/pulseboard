@@ -5,6 +5,7 @@ import DashboardPage from './pages/DashboardPage';
 import MarketplacePage from './pages/MarketplacePage';
 import CompanyProfilePage from './pages/CompanyProfilePage';
 import CompanyOnboardingPage from './pages/CompanyOnboardingPage';
+import PasswordResetPage from './pages/PasswordResetPage';
 import {
   adviceRequests,
   fallbackCompanies,
@@ -64,6 +65,14 @@ function App() {
       '/signup': {
         title: 'Create Account | PulseBoard',
         description: 'Join PulseBoard to share company metrics selectively and connect with vetted growth partners.'
+      },
+      '/forgot-password': {
+        title: 'Forgot Password | PulseBoard',
+        description: 'Request a secure email link to reset your PulseBoard password.'
+      },
+      '/reset-password': {
+        title: 'Reset Password | PulseBoard',
+        description: 'Choose a new password for your PulseBoard account.'
       },
       '/app': {
         title: 'Dashboard | PulseBoard',
@@ -216,6 +225,14 @@ function App() {
     navigate('/login');
   }
 
+  function handlePasswordResetComplete() {
+    setUser(null);
+    setToken('');
+    setAuthMessage('');
+    window.localStorage.removeItem('pulseboard-user');
+    window.localStorage.removeItem('pulseboard-token');
+  }
+
   async function handleSubmit(event) {
     event.preventDefault();
     if (!content.trim()) return;
@@ -329,6 +346,15 @@ function App() {
     } catch (error) {
       setStatus('Unable to update company sharing status.');
     }
+  }
+
+  if (location.pathname === '/forgot-password' || location.pathname === '/reset-password') {
+    return (
+      <Routes>
+        <Route path="/forgot-password" element={<PasswordResetPage key="request" mode="request" apiUrl={API_URL} initialEmail={authForm.email} onResetComplete={handlePasswordResetComplete} />} />
+        <Route path="/reset-password" element={<PasswordResetPage key="reset" mode="reset" apiUrl={API_URL} onResetComplete={handlePasswordResetComplete} />} />
+      </Routes>
+    );
   }
 
   if (!user) {

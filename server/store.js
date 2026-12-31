@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { query } from './db.js';
+import { hashPassword, verifyPassword } from './passwords.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -515,12 +516,31 @@ async function queryWithFallback(text, params, fallbackFn) {
 async function bootstrapDatabase() {
   try {
     await query(`
+      CREATE TABLE IF NOT EXISTS users (
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(100) NOT NULL,
+        email VARCHAR(255) UNIQUE NOT NULL,
+        password_hash VARCHAR(255) NOT NULL,
+        role VARCHAR(50) NOT NULL DEFAULT 'Founder',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
       CREATE TABLE IF NOT EXISTS sessions (
         id SERIAL PRIMARY KEY,
         token VARCHAR(255) UNIQUE NOT NULL,
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         expires_at TIMESTAMP NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        token_hash VARCHAR(64) PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at TIMESTAMPTZ NOT NULL
       )
     `);
 
@@ -678,10 +698,6 @@ async function bootstrapDatabase() {
 
 await bootstrapDatabase();
 
-function hashPassword(password) {
-  return crypto.createHash('sha256').update(password).digest('hex');
-}
-
 function normalizeUserRow(row) {
   return {
     id: String(row.id),
@@ -711,11 +727,11 @@ export async function createUser({ name, email, password, role }) {
 
 export async function authenticateUser({ email, password }) {
   const login = await query(
-    'SELECT id, name, email, role FROM users WHERE email = $1 AND password_hash = $2',
-    [email, hashPassword(password)]
+    'SELECT id, name, email, role, password_hash FROM users WHERE email = $1',
+    [email]
   );
 
-  if (login.rowCount === 0) {
+  if (login.rowCount === 0 || !verifyPassword(password, login.rows[0].password_hash)) {
     const error = new Error('Invalid email or password');
     error.statusCode = 401;
     throw error;

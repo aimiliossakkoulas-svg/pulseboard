@@ -25,8 +25,10 @@ import {
   revokeSession,
   toggleMetricsSharing
 } from './store.js';
+import { canSendResetEmail, passwordResetMessage, requestPasswordReset, resetPassword, sendPasswordResetEmail } from './password-reset.js';
 
 const app = express();
+app.locals.sendPasswordResetEmail = sendPasswordResetEmail;
 const PORT = process.env.PORT || 5000;
 const VALID_ROLES = new Set(['Founder', 'Agent', 'Vendor']);
 const COMPANY_ID_PATTERN = /^[a-z0-9-]{2,64}$/i;
@@ -40,6 +42,9 @@ const METRIC_ALLOWED_KEYS = new Set([
   'campaigns_live',
   'meetings_quarter'
 ]);
+const resetAttempts = new Map();
+const RESET_RATE_WINDOW = 15 * 60 * 1000;
+const RESET_RATE_LIMIT = 3;
 
 app.use(cors());
 app.use(express.json());
@@ -110,6 +115,65 @@ async function requireAuth(req, res, next) {
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
+});
+
+function allowResetRequest(email) {
+  const now = Date.now();
+  if (resetAttempts.size > 1000) {
+    for (const [key, entry] of resetAttempts) {
+      if (entry.until <= now) resetAttempts.delete(key);
+    }
+  }
+  const entry = resetAttempts.get(email);
+  if (!entry || entry.until <= now) {
+    resetAttempts.set(email, { count: 1, until: now + RESET_RATE_WINDOW });
+    return true;
+  }
+  if (entry.count >= RESET_RATE_LIMIT) return false;
+  entry.count += 1;
+  return true;
+}
+
+app.post('/api/auth/forgot-password', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const email = readTrimmedText(req.body?.email).toLowerCase();
+  if (!isValidEmail(email) || email.length > 255) {
+    return res.status(400).json({ error: 'A valid email is required' });
+  }
+  if (!canSendResetEmail()) {
+    return res.status(503).json({ error: 'Password reset email is not available right now. Please try again later.' });
+  }
+  if (!allowResetRequest(email)) {
+    return res.json({ message: passwordResetMessage() });
+  }
+
+  try {
+    const token = await requestPasswordReset(email);
+    if (token) await app.locals.sendPasswordResetEmail({ email, token });
+    return res.json({ message: passwordResetMessage() });
+  } catch (error) {
+    console.error('Password reset request failed:', error.message);
+    return res.status(503).json({ error: 'Unable to send a reset email right now. Please try again later.' });
+  }
+});
+
+app.post('/api/auth/reset-password', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const token = readTrimmedText(req.body?.token);
+  const password = readTrimmedText(req.body?.password);
+  if (!token || password.length < 8 || password.length > 128) {
+    return res.status(400).json({ error: 'A reset token and a password between 8 and 128 characters are required' });
+  }
+
+  try {
+    if (!await resetPassword(token, password)) {
+      return res.status(400).json({ error: 'This reset link is invalid or has expired. Please request a new one.' });
+    }
+    return res.json({ message: 'Your password has been reset. You can now sign in.' });
+  } catch (error) {
+    console.error('Password reset failed:', error.message);
+    return res.status(500).json({ error: 'Unable to reset your password right now. Please try again.' });
+  }
 });
 
 app.post('/api/auth/signup', async (req, res) => {
