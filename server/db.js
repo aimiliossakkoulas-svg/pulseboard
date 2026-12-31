@@ -296,6 +296,21 @@ function queryMemory(text, params = []) {
     return createMemoryResult([{ user_id: userId }]);
   }
 
+  if (normalized.includes('DELETE FROM PASSWORD_RESET_TOKENS WHERE USER_ID = $1 AND TOKEN_HASH <> $2')) {
+    const [userId, tokenHash] = params;
+    memoryStore.passwordResetTokens = memoryStore.passwordResetTokens.filter((token) =>
+      String(token.user_id) !== String(userId) || token.token_hash === tokenHash);
+    persistMemoryStore();
+    return createMemoryResult([]);
+  }
+
+  if (normalized.includes('DELETE FROM PASSWORD_RESET_TOKENS WHERE TOKEN_HASH = $1')) {
+    const [tokenHash] = params;
+    memoryStore.passwordResetTokens = memoryStore.passwordResetTokens.filter((token) => token.token_hash !== tokenHash);
+    persistMemoryStore();
+    return createMemoryResult([]);
+  }
+
   if (normalized.includes('DELETE FROM PASSWORD_RESET_TOKENS WHERE USER_ID = $1')) {
     const [userId] = params;
     memoryStore.passwordResetTokens = memoryStore.passwordResetTokens.filter((token) => String(token.user_id) !== String(userId));

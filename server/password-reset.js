@@ -59,13 +59,25 @@ export async function requestPasswordReset(email) {
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + TOKEN_TTL_MS).toISOString();
   await withTransaction(async (run) => {
-    await run('DELETE FROM password_reset_tokens WHERE user_id = $1', [existing.rows[0].id]);
     await run(
       'INSERT INTO password_reset_tokens (token_hash, user_id, expires_at) VALUES ($1, $2, $3)',
       [tokenHash(token), existing.rows[0].id, expiresAt]
     );
   });
   return token;
+}
+
+export async function discardPasswordReset(token) {
+  if (!token) return;
+  await query('DELETE FROM password_reset_tokens WHERE token_hash = $1', [tokenHash(token)]);
+}
+
+export async function completePasswordResetRequest(token) {
+  const hash = tokenHash(token);
+  const existing = await query('SELECT user_id FROM password_reset_tokens WHERE token_hash = $1', [hash]);
+  if (existing.rowCount > 0) {
+    await query('DELETE FROM password_reset_tokens WHERE user_id = $1 AND token_hash <> $2', [existing.rows[0].user_id, hash]);
+  }
 }
 
 export async function resetPassword(token, password) {

@@ -53,7 +53,7 @@ import {
   updateEngagementMilestoneStatus,
   upsertEngagementOutcome
 } from './store.js';
-import { canSendResetEmail, passwordResetMessage, requestPasswordReset, resetPassword, sendPasswordResetEmail } from './password-reset.js';
+import { canSendResetEmail, completePasswordResetRequest, discardPasswordReset, passwordResetMessage, requestPasswordReset, resetPassword, sendPasswordResetEmail } from './password-reset.js';
 
 const app = express();
 app.locals.sendPasswordResetEmail = sendPasswordResetEmail;
@@ -321,11 +321,22 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     return res.json({ message: passwordResetMessage() });
   }
 
+  let token;
   try {
-    const token = await requestPasswordReset(email);
-    if (token) await app.locals.sendPasswordResetEmail({ email, token });
+    token = await requestPasswordReset(email);
+    if (token) {
+      await app.locals.sendPasswordResetEmail({ email, token });
+      await completePasswordResetRequest(token);
+    }
     return res.json({ message: passwordResetMessage() });
   } catch (error) {
+    if (token) {
+      try {
+        await discardPasswordReset(token);
+      } catch (cleanupError) {
+        console.error('Unable to discard failed password reset token:', cleanupError.message);
+      }
+    }
     console.error('Password reset request failed:', error.message);
     return res.status(503).json({ error: 'Unable to send a reset email right now. Please try again later.' });
   }

@@ -141,3 +141,28 @@ test('missing email configuration fails explicitly and expired tokens cannot res
   t.mock.timers.tick(31 * 60 * 1000);
   assert.equal(await resetPassword(token, newPassword), false);
 });
+
+test('an email delivery failure does not invalidate a previous reset link', async (t) => {
+  setEnv(t, { RESEND_API_KEY: 'test-key', EMAIL_FROM: 'no-reply@example.com', APP_BASE_URL: 'https://pulseboard.example' });
+  const deliveries = [];
+  const original = app.locals.sendPasswordResetEmail;
+  app.locals.sendPasswordResetEmail = async (message) => {
+    deliveries.push(message);
+    throw new Error('simulated delivery failure');
+  };
+  const server = app.listen(0);
+  t.after(() => {
+    app.locals.sendPasswordResetEmail = original;
+    server.close();
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const address = email();
+  await signup(baseUrl, address);
+  const previous = await requestPasswordReset(address);
+
+  const failed = await post(baseUrl, 'forgot-password', { email: address });
+  assert.equal(failed.status, 503);
+  assert.equal(deliveries.length, 1);
+  assert.equal(await resetPassword(deliveries[0].token, newPassword), false);
+  assert.equal(await resetPassword(previous, newPassword), true);
+});
