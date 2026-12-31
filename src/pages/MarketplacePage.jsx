@@ -35,7 +35,7 @@ function getPipelineImpact(category, pipelineStr) {
   };
 }
 
-function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout }) {
+function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout, onSessionExpired }) {
   const topCompany = companies?.[0];
   const referencePipeline = topCompany?.pipeline || '$2.5M';
 
@@ -46,20 +46,36 @@ function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout
   const [formMessage, setFormMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [cancellingVendorId, setCancellingVendorId] = useState('');
+  const [requestingVendorId, setRequestingVendorId] = useState('');
+  const [openConsultForm, setOpenConsultForm] = useState(null);
+  const [consultTitle, setConsultTitle] = useState('');
+  const [consultFee, setConsultFee] = useState('2500');
+  const [consultPricingModel, setConsultPricingModel] = useState('milestone');
+  const [startingVendorId, setStartingVendorId] = useState('');
+  const [consultMessage, setConsultMessage] = useState({ type: '', text: '' });
 
   useEffect(() => {
     if (!token) return;
     fetch(`${apiUrl}/api/intro-requests`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => r.ok ? r.json() : [])
+      .then(async (r) => {
+        if (r.status === 401) {
+          onSessionExpired?.('Your session expired. Please sign in again.');
+          return [];
+        }
+        return r.ok ? r.json() : [];
+      })
       .then((requests) => {
         const map = {};
         requests.forEach((r) => { if (r.status === 'pending') map[r.vendorId] = r.id; });
         setPendingRequests(map);
       })
       .catch(() => {});
-  }, [apiUrl, token]);
+  }, [apiUrl, token, onSessionExpired]);
 
   async function handleRequestIntro(vendorId) {
+    setRequestingVendorId(vendorId);
     setSubmitting(true);
     setFormError('');
     try {
@@ -69,6 +85,10 @@ function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout
         body: JSON.stringify({ vendorId, message: formMessage }),
       });
       const data = await res.json();
+      if (res.status === 401) {
+        onSessionExpired?.(data.error || 'Your session expired. Please sign in again.');
+        return;
+      }
       if (!res.ok) throw new Error(data.error || 'Failed to send request');
       setPendingRequests((prev) => ({ ...prev, [vendorId]: data.id }));
       setOpenForm(null);
@@ -77,19 +97,70 @@ function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout
       setFormError(err.message);
     } finally {
       setSubmitting(false);
+      setRequestingVendorId('');
     }
   }
 
   async function handleCancelRequest(vendorId) {
     const requestId = pendingRequests[vendorId];
     if (!requestId) return;
+    setCancellingVendorId(vendorId);
     try {
-      await fetch(`${apiUrl}/api/intro-requests/${requestId}`, {
+      const res = await fetch(`${apiUrl}/api/intro-requests/${requestId}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
+      if (res.status === 401) {
+        onSessionExpired?.('Your session expired. Please sign in again.');
+        return;
+      }
       setPendingRequests((prev) => { const next = { ...prev }; delete next[vendorId]; return next; });
-    } catch {}
+    } catch {
+      setFormError('Unable to cancel intro request right now.');
+    } finally {
+      setCancellingVendorId('');
+    }
+  }
+
+  async function handleLogoutClick() {
+    setIsLoggingOut(true);
+    try {
+      await handleLogout();
+    } finally {
+      setIsLoggingOut(false);
+    }
+  }
+
+  async function handleStartConsultancy(vendorId) {
+    setStartingVendorId(vendorId);
+    setConsultMessage({ type: '', text: '' });
+    try {
+      const response = await fetch(`${apiUrl}/api/engagements`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          vendorId,
+          title: consultTitle || `Consulting engagement with ${vendorId}`,
+          pricingModel: consultPricingModel,
+          consultantFee: Number(consultFee) || 0,
+          feeCurrency: 'USD',
+          introRequestId: pendingRequests[vendorId] || null,
+        }),
+      });
+      const data = await response.json();
+      if (response.status === 401) {
+        onSessionExpired?.(data.error || 'Your session expired. Please sign in again.');
+        return;
+      }
+      if (!response.ok) throw new Error(data.error || 'Unable to start consultancy');
+      setConsultMessage({ type: 'success', text: `Engagement #${data.id} started successfully.` });
+      setOpenConsultForm(null);
+      setConsultTitle('');
+    } catch (error) {
+      setConsultMessage({ type: 'error', text: error.message || 'Unable to start consultancy' });
+    } finally {
+      setStartingVendorId('');
+    }
   }
 
   const filtered = vendors.filter((v) => {
@@ -114,7 +185,9 @@ function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout
           <p className="eyebrow">Signed in as</p>
           <h3>{user.name}</h3>
           <p>{user.role || 'Founder'}</p>
-          <button type="button" className="secondary-action" onClick={handleLogout}>Log out</button>
+          <button type="button" className="secondary-action" onClick={handleLogoutClick} disabled={isLoggingOut}>
+            {isLoggingOut ? 'Logging out...' : 'Log out'}
+          </button>
         </div>
       </header>
 
@@ -166,11 +239,18 @@ function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout
         </aside>
 
         <div className="mp-list">
-          {filtered.length === 0 && <p className="mp-empty">No vendors match the current filters.</p>}
+          {filtered.length === 0 && (
+            <p className="mp-empty">
+              {vendors.length === 0
+                ? 'No vendors are available yet. Check back soon.'
+                : 'No vendors match the current filters.'}
+            </p>
+          )}
           {filtered.map((vendor) => {
             const impact = getPipelineImpact(vendor.category, referencePipeline);
             const isPending = Boolean(pendingRequests[vendor.id]);
             const isOpen = openForm === vendor.id;
+            const isConsultOpen = openConsultForm === vendor.id;
             return (
               <article key={vendor.id} className="mp-list-row">
                 <div className="mp-list-main">
@@ -193,16 +273,37 @@ function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout
                   {isPending ? (
                     <>
                       <span className="mp-pending-badge">Intro requested</span>
-                      <button type="button" className="mp-cancel-btn" onClick={() => handleCancelRequest(vendor.id)}>Cancel</button>
+                      <button
+                        type="button"
+                        className="mp-cancel-btn"
+                        onClick={() => handleCancelRequest(vendor.id)}
+                        disabled={cancellingVendorId === vendor.id}
+                      >
+                        {cancellingVendorId === vendor.id ? 'Cancelling...' : 'Cancel'}
+                      </button>
                     </>
                   ) : (
-                    <button
-                      type="button"
-                      className="cta-primary mp-request-btn"
-                      onClick={() => { setOpenForm(isOpen ? null : vendor.id); setFormError(''); setFormMessage(''); }}
-                    >
-                      {isOpen ? 'Close' : 'Request intro'}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="cta-primary mp-request-btn"
+                        disabled={requestingVendorId === vendor.id}
+                        onClick={() => { setOpenForm(isOpen ? null : vendor.id); setFormError(''); setFormMessage(''); }}
+                      >
+                        {requestingVendorId === vendor.id ? 'Sending...' : (isOpen ? 'Close' : 'Request intro')}
+                      </button>
+                      <button
+                        type="button"
+                        className="mp-cancel-btn"
+                        onClick={() => {
+                          setOpenConsultForm(isConsultOpen ? null : vendor.id);
+                          setConsultMessage('');
+                          if (!consultTitle) setConsultTitle(`Business growth advisory with ${vendor.name}`);
+                        }}
+                      >
+                        {isConsultOpen ? 'Close consulting' : 'Start consultancy'}
+                      </button>
+                    </>
                   )}
                 </div>
                 {isOpen && !isPending && (
@@ -220,12 +321,57 @@ function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout
                       <button
                         type="button"
                         className="cta-primary"
-                        disabled={submitting}
+                        disabled={submitting || requestingVendorId === vendor.id}
                         onClick={() => handleRequestIntro(vendor.id)}
                       >
-                        {submitting ? 'Sending…' : 'Send request'}
+                        {submitting && requestingVendorId === vendor.id ? 'Sending…' : 'Send request'}
                       </button>
-                      <button type="button" className="cta-ghost" onClick={() => setOpenForm(null)}>Cancel</button>
+                      <button type="button" className="cta-ghost" onClick={() => setOpenForm(null)} disabled={submitting && requestingVendorId === vendor.id}>Cancel</button>
+                    </div>
+                  </div>
+                )}
+                {isConsultOpen && (
+                  <div className="mp-request-form">
+                    <input
+                      className="mp-message-input"
+                      placeholder="Engagement title"
+                      value={consultTitle}
+                      onChange={(e) => setConsultTitle(e.target.value)}
+                    />
+                    <div className="mp-form-actions">
+                      <input
+                        className="mp-message-input"
+                        type="number"
+                        min="0"
+                        step="100"
+                        value={consultFee}
+                        onChange={(e) => setConsultFee(e.target.value)}
+                        placeholder="Consultant fee (USD)"
+                      />
+                      <select
+                        className="mp-message-input"
+                        value={consultPricingModel}
+                        onChange={(e) => setConsultPricingModel(e.target.value)}
+                      >
+                        <option value="milestone">Milestone</option>
+                        <option value="fixed">Fixed</option>
+                        <option value="hourly">Hourly</option>
+                      </select>
+                    </div>
+                    {consultMessage.text && (
+                      <p className={consultMessage.type === 'error' ? 'error-note' : 'success-note'}>
+                        {consultMessage.text}
+                      </p>
+                    )}
+                    <div className="mp-form-actions">
+                      <button
+                        type="button"
+                        className="cta-primary"
+                        disabled={startingVendorId === vendor.id || !consultTitle.trim()}
+                        onClick={() => handleStartConsultancy(vendor.id)}
+                      >
+                        {startingVendorId === vendor.id ? 'Starting…' : 'Start paid engagement'}
+                      </button>
                     </div>
                   </div>
                 )}

@@ -13,7 +13,25 @@ const storeFilePath = process.env.STORE_FILE_PATH || path.join(dataDir, 'store.j
 const fallbackSessions = [];
 const fallbackCompanyMetrics = [];
 const fallbackIntroRequests = [];
+const fallbackAdviceRequests = [];
+const fallbackAdviceOffers = [];
+const fallbackEngagements = [];
+const fallbackEngagementMessages = [];
+const fallbackMilestones = [];
+const fallbackCalls = [];
+const fallbackOutcomes = [];
+const fallbackNotifications = [];
+const fallbackPaymentEvents = [];
+const fallbackProcessedWebhooks = [];
 let fallbackIntroRequestNextId = 1;
+let fallbackAdviceRequestNextId = 1;
+let fallbackAdviceOfferNextId = 1;
+let fallbackEngagementNextId = 1;
+let fallbackMessageNextId = 1;
+let fallbackMilestoneNextId = 1;
+let fallbackCallNextId = 1;
+let fallbackNotificationNextId = 1;
+let fallbackPaymentEventNextId = 1;
 
 function ensureDataDirectory() {
   if (!fs.existsSync(dataDir)) {
@@ -145,6 +163,44 @@ function loadPersistedFallbackStore() {
       fallbackIntroRequests.splice(0, fallbackIntroRequests.length, ...parsed.introRequests);
       fallbackIntroRequestNextId = fallbackIntroRequests.reduce((max, r) => Math.max(max, r.id + 1), 1);
     }
+    if (Array.isArray(parsed.adviceRequests)) {
+      fallbackAdviceRequests.splice(0, fallbackAdviceRequests.length, ...parsed.adviceRequests);
+      fallbackAdviceRequestNextId = fallbackAdviceRequests.reduce((max, r) => Math.max(max, r.id + 1), 1);
+    }
+    if (Array.isArray(parsed.adviceOffers)) {
+      fallbackAdviceOffers.splice(0, fallbackAdviceOffers.length, ...parsed.adviceOffers);
+      fallbackAdviceOfferNextId = fallbackAdviceOffers.reduce((max, r) => Math.max(max, r.id + 1), 1);
+    }
+    if (Array.isArray(parsed.engagements)) {
+      fallbackEngagements.splice(0, fallbackEngagements.length, ...parsed.engagements);
+      fallbackEngagementNextId = fallbackEngagements.reduce((max, r) => Math.max(max, r.id + 1), 1);
+    }
+    if (Array.isArray(parsed.engagementMessages)) {
+      fallbackEngagementMessages.splice(0, fallbackEngagementMessages.length, ...parsed.engagementMessages);
+      fallbackMessageNextId = fallbackEngagementMessages.reduce((max, r) => Math.max(max, r.id + 1), 1);
+    }
+    if (Array.isArray(parsed.engagementMilestones)) {
+      fallbackMilestones.splice(0, fallbackMilestones.length, ...parsed.engagementMilestones);
+      fallbackMilestoneNextId = fallbackMilestones.reduce((max, r) => Math.max(max, r.id + 1), 1);
+    }
+    if (Array.isArray(parsed.engagementCalls)) {
+      fallbackCalls.splice(0, fallbackCalls.length, ...parsed.engagementCalls);
+      fallbackCallNextId = fallbackCalls.reduce((max, r) => Math.max(max, r.id + 1), 1);
+    }
+    if (Array.isArray(parsed.engagementOutcomes)) {
+      fallbackOutcomes.splice(0, fallbackOutcomes.length, ...parsed.engagementOutcomes);
+    }
+    if (Array.isArray(parsed.notifications)) {
+      fallbackNotifications.splice(0, fallbackNotifications.length, ...parsed.notifications);
+      fallbackNotificationNextId = fallbackNotifications.reduce((max, r) => Math.max(max, r.id + 1), 1);
+    }
+    if (Array.isArray(parsed.paymentEvents)) {
+      fallbackPaymentEvents.splice(0, fallbackPaymentEvents.length, ...parsed.paymentEvents);
+      fallbackPaymentEventNextId = fallbackPaymentEvents.reduce((max, r) => Math.max(max, r.id + 1), 1);
+    }
+    if (Array.isArray(parsed.processedWebhooks)) {
+      fallbackProcessedWebhooks.splice(0, fallbackProcessedWebhooks.length, ...parsed.processedWebhooks);
+    }
   } catch (error) {
     console.warn('Unable to load persisted fallback store. Continuing with seeded data.');
   }
@@ -168,7 +224,17 @@ function persistFallbackStore() {
         meetings,
         feedItems,
         companyMetrics: fallbackCompanyMetrics,
-        introRequests: fallbackIntroRequests
+        introRequests: fallbackIntroRequests,
+        adviceRequests: fallbackAdviceRequests,
+        adviceOffers: fallbackAdviceOffers,
+        engagements: fallbackEngagements,
+        engagementMessages: fallbackEngagementMessages,
+        engagementMilestones: fallbackMilestones,
+        engagementCalls: fallbackCalls,
+        engagementOutcomes: fallbackOutcomes,
+        notifications: fallbackNotifications,
+        paymentEvents: fallbackPaymentEvents,
+        processedWebhooks: fallbackProcessedWebhooks
       }, null, 2),
       'utf8'
     );
@@ -225,6 +291,10 @@ const METRIC_ALLOWED_KEYS = new Set([
   'campaigns_live',
   'meetings_quarter'
 ]);
+const ENGAGEMENT_STATUSES = new Set(['active', 'paused', 'completed']);
+const MESSAGE_CHANNELS = new Set(['chat', 'note', 'call-summary']);
+const MILESTONE_STATUSES = new Set(['planned', 'funded', 'in_progress', 'submitted', 'approved', 'paid']);
+const BILLING_MODELS = new Set(['hourly', 'fixed', 'milestone']);
 
 function clamp01(value) {
   return Math.min(1, Math.max(0, value));
@@ -522,8 +592,24 @@ async function bootstrapDatabase() {
         email VARCHAR(255) UNIQUE NOT NULL,
         password_hash VARCHAR(255) NOT NULL,
         role VARCHAR(50) NOT NULL DEFAULT 'Founder',
+        company_id VARCHAR(64),
+        company_name VARCHAR(255),
+        company_domain VARCHAR(255),
+        linkedin_company_url VARCHAR(500),
+        company_verified BOOLEAN NOT NULL DEFAULT FALSE,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
+    `);
+
+    await query('ALTER TABLE users ADD COLUMN IF NOT EXISTS company_id VARCHAR(64)');
+    await query('ALTER TABLE users ADD COLUMN IF NOT EXISTS company_name VARCHAR(255)');
+    await query('ALTER TABLE users ADD COLUMN IF NOT EXISTS company_domain VARCHAR(255)');
+    await query('ALTER TABLE users ADD COLUMN IF NOT EXISTS linkedin_company_url VARCHAR(500)');
+    await query('ALTER TABLE users ADD COLUMN IF NOT EXISTS company_verified BOOLEAN NOT NULL DEFAULT FALSE');
+    await query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS users_unique_founder_company
+      ON users (company_id)
+      WHERE role = 'Founder' AND company_id IS NOT NULL
     `);
 
     await query(`
@@ -607,6 +693,154 @@ async function bootstrapDatabase() {
         metric_value DOUBLE PRECISION NOT NULL,
         captured_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS intro_requests (
+        id SERIAL PRIMARY KEY,
+        requester_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        vendor_id VARCHAR(64) NOT NULL,
+        message TEXT,
+        status VARCHAR(20) NOT NULL DEFAULT 'pending',
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS advice_requests (
+        id SERIAL PRIMARY KEY,
+        author_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        author_name VARCHAR(100) NOT NULL,
+        company_id VARCHAR(64),
+        title VARCHAR(160) NOT NULL,
+        detail TEXT NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'open',
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS advice_offers (
+        id SERIAL PRIMARY KEY,
+        advice_request_id INTEGER NOT NULL REFERENCES advice_requests(id) ON DELETE CASCADE,
+        helper_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        helper_name VARCHAR(100) NOT NULL,
+        message TEXT NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS engagements (
+        id SERIAL PRIMARY KEY,
+        requester_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        company_id VARCHAR(64) NOT NULL,
+        vendor_id VARCHAR(64) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        status VARCHAR(30) NOT NULL DEFAULT 'active',
+        pricing_model VARCHAR(30) NOT NULL DEFAULT 'milestone',
+        consultant_fee DOUBLE PRECISION NOT NULL DEFAULT 0,
+        fee_currency VARCHAR(10) NOT NULL DEFAULT 'USD',
+        started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS engagement_messages (
+        id SERIAL PRIMARY KEY,
+        engagement_id INTEGER NOT NULL REFERENCES engagements(id) ON DELETE CASCADE,
+        author_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        author_name VARCHAR(100) NOT NULL,
+        channel VARCHAR(30) NOT NULL DEFAULT 'chat',
+        body TEXT NOT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS engagement_milestones (
+        id SERIAL PRIMARY KEY,
+        engagement_id INTEGER NOT NULL REFERENCES engagements(id) ON DELETE CASCADE,
+        title VARCHAR(255) NOT NULL,
+        amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+        status VARCHAR(30) NOT NULL DEFAULT 'planned',
+        payment_provider VARCHAR(30),
+        payment_reference VARCHAR(255),
+        due_date TIMESTAMP,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await query('ALTER TABLE engagement_milestones ADD COLUMN IF NOT EXISTS payment_provider VARCHAR(30)');
+    await query('ALTER TABLE engagement_milestones ADD COLUMN IF NOT EXISTS payment_reference VARCHAR(255)');
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS engagement_calls (
+        id SERIAL PRIMARY KEY,
+        engagement_id INTEGER NOT NULL REFERENCES engagements(id) ON DELETE CASCADE,
+        provider VARCHAR(30) NOT NULL,
+        meeting_url TEXT NOT NULL,
+        agenda TEXT,
+        scheduled_at TIMESTAMP NOT NULL,
+        created_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS engagement_outcomes (
+        engagement_id INTEGER PRIMARY KEY REFERENCES engagements(id) ON DELETE CASCADE,
+        baseline_growth DOUBLE PRECISION NOT NULL DEFAULT 0,
+        current_growth DOUBLE PRECISION NOT NULL DEFAULT 0,
+        baseline_retention DOUBLE PRECISION NOT NULL DEFAULT 0,
+        current_retention DOUBLE PRECISION NOT NULL DEFAULT 0,
+        baseline_pipeline DOUBLE PRECISION NOT NULL DEFAULT 0,
+        current_pipeline DOUBLE PRECISION NOT NULL DEFAULT 0,
+        roi_percent DOUBLE PRECISION NOT NULL DEFAULT 0,
+        last_updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS user_notifications (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        type VARCHAR(60) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        body TEXT NOT NULL,
+        related_engagement_id INTEGER REFERENCES engagements(id) ON DELETE SET NULL,
+        read_at TIMESTAMP,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS engagement_payments (
+        id SERIAL PRIMARY KEY,
+        engagement_id INTEGER NOT NULL REFERENCES engagements(id) ON DELETE CASCADE,
+        milestone_id INTEGER REFERENCES engagement_milestones(id) ON DELETE SET NULL,
+        provider VARCHAR(30) NOT NULL,
+        event_type VARCHAR(60) NOT NULL,
+        status VARCHAR(30) NOT NULL,
+        amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+        currency VARCHAR(10) NOT NULL DEFAULT 'USD',
+        reference VARCHAR(255),
+        note TEXT,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS billing_webhook_events (
+        id SERIAL PRIMARY KEY,
+        event_id VARCHAR(255) UNIQUE NOT NULL,
+        event_type VARCHAR(120) NOT NULL,
+        processed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
       )
     `);
 
@@ -703,11 +937,18 @@ function normalizeUserRow(row) {
     id: String(row.id),
     name: row.name,
     email: row.email,
-    role: row.role
+    role: row.role,
+    companyId: row.company_id || '',
+    companyName: row.company_name || '',
+    companyDomain: row.company_domain || '',
+    linkedinCompanyUrl: row.linkedin_company_url || '',
+    companyVerified: Boolean(row.company_verified)
   };
 }
 
-export async function createUser({ name, email, password, role }) {
+export async function createUser({ name, email, password, role, companyName = '', companyDomain = '', linkedinCompanyUrl = '' }) {
+  const companyId = companyName ? toCompanyId(companyName) : '';
+
   const existing = await query('SELECT id FROM users WHERE email = $1', [email]);
   if (existing.rowCount > 0) {
     const error = new Error('A user with that email already exists');
@@ -715,9 +956,31 @@ export async function createUser({ name, email, password, role }) {
     throw error;
   }
 
+  if (role === 'Founder' && companyId) {
+    const founderClaim = await query('SELECT id FROM users WHERE role = $1 AND company_id = $2 LIMIT 1', ['Founder', companyId]);
+    if (founderClaim.rowCount > 0) {
+      const error = new Error('This company already has a founder account. Ask the founder to invite employees.');
+      error.statusCode = 409;
+      throw error;
+    }
+  }
+
   const created = await query(
-    'INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id, name, email, role',
-    [name, email, hashPassword(password), role || 'Founder']
+    `INSERT INTO users (
+      name, email, password_hash, role, company_id, company_name, company_domain, linkedin_company_url, company_verified
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    RETURNING id, name, email, role, company_id, company_name, company_domain, linkedin_company_url, company_verified`,
+    [
+      name,
+      email,
+      hashPassword(password),
+      role || 'Founder',
+      companyId || null,
+      companyName || null,
+      companyDomain || null,
+      linkedinCompanyUrl || null,
+      Boolean(companyDomain)
+    ]
   );
 
   const user = normalizeUserRow(created.rows[0]);
@@ -727,7 +990,11 @@ export async function createUser({ name, email, password, role }) {
 
 export async function authenticateUser({ email, password }) {
   const login = await query(
-    'SELECT id, name, email, role, password_hash FROM users WHERE email = $1',
+    `SELECT
+      id, name, email, role, password_hash,
+      company_id, company_name, company_domain, linkedin_company_url, company_verified
+     FROM users
+     WHERE email = $1`,
     [email]
   );
 
@@ -788,6 +1055,50 @@ export async function getCompanies() {
   );
 
   return result.rows.map(parseCompanyRow);
+}
+
+function isFilledProfileValue(key, value) {
+  const text = String(value || '').trim();
+  if (!text) {
+    return false;
+  }
+
+  if (key === 'growth' && (text === '+0%' || text === '0%' || text === '0')) {
+    return false;
+  }
+  if (key === 'retention' && (text === '0%' || text === '0')) {
+    return false;
+  }
+  if (key === 'pipeline' && (text === '$0.0M' || text === '$0M' || text === '0')) {
+    return false;
+  }
+  if (key === 'review' && text === 'New profile') {
+    return false;
+  }
+
+  return true;
+}
+
+export function buildProfileCompletion(company = {}) {
+  const checklist = [
+    { key: 'name', label: 'Company name' },
+    { key: 'sector', label: 'Sector' },
+    { key: 'summary', label: 'Summary' },
+    { key: 'growth', label: 'Growth metric' },
+    { key: 'retention', label: 'Retention metric' },
+    { key: 'pipeline', label: 'Pipeline metric' },
+    { key: 'metricsSharing', label: 'Sharing preference' },
+    { key: 'review', label: 'Peer review signal' }
+  ].map((field) => ({
+    ...field,
+    complete: isFilledProfileValue(field.key, company[field.key])
+  }));
+
+  const filled = checklist.filter((item) => item.complete).length;
+  const total = checklist.length;
+  const percent = total === 0 ? 0 : Number(((filled / total) * 100).toFixed(1));
+
+  return { percent, filled, total, checklist };
 }
 
 export async function createOrUpdateCompanyOnboarding({
@@ -1008,6 +1319,60 @@ export async function ingestCompanyMetrics({ companyId, sourceType, verification
   };
 }
 
+export function canManageCompany(authUser, companyId) {
+  if (!authUser || !companyId) {
+    return false;
+  }
+
+  if (String(authUser.role || '') === 'Admin') {
+    return true;
+  }
+
+  return Boolean(authUser.companyId && String(authUser.companyId) === String(companyId));
+}
+
+export function presentCompanyForViewer(company, viewer = null) {
+  if (!company) {
+    return company;
+  }
+
+  const metricsVisible = company.metricsSharing === 'accepted' || canManageCompany(viewer, company.id);
+  if (metricsVisible) {
+    return {
+      ...company,
+      metricsVisible: true
+    };
+  }
+
+  return {
+    ...company,
+    metricsVisible: false,
+    growth: 'Private',
+    retention: 'Private',
+    pipeline: 'Private',
+    hubspotMetrics: {
+      ...(company.hubspotMetrics || {}),
+      deals: 'Private',
+      campaigns: 'Private',
+      meetings: 'Private',
+      portal: undefined,
+      owner: undefined,
+      connectedAt: undefined
+    },
+    metricsMeta: company.metricsMeta
+      ? {
+          ...company.metricsMeta,
+          latestCapturedAt: null,
+          sourceTypes: []
+        }
+      : company.metricsMeta
+  };
+}
+
+export function presentCompaniesForViewer(companies, viewer = null) {
+  return (companies || []).map((company) => presentCompanyForViewer(company, viewer));
+}
+
 export async function getRankedCompanies() {
   const companyList = await getCompanies();
   const rankedWithMetrics = await Promise.all(
@@ -1067,7 +1432,7 @@ export async function getRecommendedVendors(companyId) {
     .sort((a, b) => b.match.score - a.match.score);
 }
 
-export async function getCompanyProfile(companyId) {
+export async function getCompanyProfile(companyId, viewer = null) {
   const rankedCompanies = await getRankedCompanies();
   const company = rankedCompanies.find((entry) => entry.id === companyId);
 
@@ -1083,11 +1448,91 @@ export async function getCompanyProfile(companyId) {
     getCompanyMetrics(companyId)
   ]);
 
+  const presented = presentCompanyForViewer(company, viewer);
+  const metricsVisible = presented.metricsVisible !== false;
+
   return {
-    company,
+    company: presented,
+    completion: buildProfileCompletion(company),
     recommendedVendors,
     meetings: companyMeetings.filter((meeting) => meeting.companyId === companyId),
-    metrics
+    metrics: metricsVisible ? metrics : []
+  };
+}
+
+export async function updateCompanyProfile({ companyId, sector, summary, metricsSharing }) {
+  const companyList = await getCompanies();
+  const existing = companyList.find((entry) => entry.id === companyId);
+  if (!existing) {
+    const error = new Error('Company not found');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const nextSector = sector === undefined ? existing.sector : sector;
+  const nextSummary = summary === undefined ? existing.summary : summary;
+  const nextSharing = metricsSharing === undefined
+    ? existing.metricsSharing
+    : (metricsSharing === 'accepted' ? 'accepted' : 'private');
+
+  const result = await queryWithFallback(
+    `UPDATE companies
+     SET sector = $2,
+         summary = $3,
+         metrics_sharing = $4
+     WHERE id = $1
+     RETURNING
+       id, name, sector, summary, growth, retention, pipeline,
+       hubspot_status, rating, review, metrics_sharing,
+       hubspot_deals, hubspot_campaigns, hubspot_meetings,
+       hubspot_portal, hubspot_owner, hubspot_connected_at`,
+    [companyId, nextSector, nextSummary, nextSharing],
+    () => {
+      const company = companies.find((entry) => entry.id === companyId);
+      if (!company) {
+        throw new Error('Company not found');
+      }
+
+      company.sector = nextSector;
+      company.summary = nextSummary;
+      company.metricsSharing = nextSharing;
+      persistFallbackStore();
+
+      return {
+        rowCount: 1,
+        rows: [{
+          id: company.id,
+          name: company.name,
+          sector: company.sector,
+          summary: company.summary,
+          growth: company.growth,
+          retention: company.retention,
+          pipeline: company.pipeline,
+          hubspot_status: company.hubspotStatus,
+          rating: company.rating,
+          review: company.review,
+          metrics_sharing: company.metricsSharing,
+          hubspot_deals: company.hubspotMetrics.deals,
+          hubspot_campaigns: company.hubspotMetrics.campaigns,
+          hubspot_meetings: company.hubspotMetrics.meetings,
+          hubspot_portal: company.hubspotMetrics.portal,
+          hubspot_owner: company.hubspotMetrics.owner,
+          hubspot_connected_at: company.hubspotMetrics.connectedAt
+        }]
+      };
+    }
+  );
+
+  if (!result.rowCount) {
+    const error = new Error('Company not found');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const company = parseCompanyRow(result.rows[0]);
+  return {
+    company,
+    completion: buildProfileCompletion(company)
   };
 }
 
@@ -1236,7 +1681,9 @@ export async function connectHubspot(companyId, payload) {
 
 export async function getUserFromSession(token) {
   const result = await queryWithFallback(
-    `SELECT u.id, u.name, u.email, u.role
+    `SELECT
+      u.id, u.name, u.email, u.role,
+      u.company_id, u.company_name, u.company_domain, u.linkedin_company_url, u.company_verified
      FROM sessions s
      INNER JOIN users u ON u.id = s.user_id
      WHERE s.token = $1 AND s.expires_at > NOW()
@@ -1291,6 +1738,1320 @@ async function createSession(user) {
   );
 
   return token;
+}
+
+function canAccessEngagement(authUser, engagement) {
+  if (!authUser || !engagement) return false;
+  if (String(engagement.requesterUserId) === String(authUser.id)) return true;
+  return Boolean(authUser.companyId && engagement.companyId && authUser.companyId === engagement.companyId);
+}
+
+export async function createEngagement({ authUser, vendorId, title, pricingModel = 'milestone', consultantFee = 0, feeCurrency = 'USD', introRequestId = null }) {
+  const normalizedPricing = BILLING_MODELS.has(pricingModel) ? pricingModel : 'milestone';
+  const normalizedFee = Math.max(0, Number(consultantFee) || 0);
+  const normalizedCurrency = String(feeCurrency || 'USD').toUpperCase().slice(0, 10) || 'USD';
+  const companyId = authUser.companyId || toCompanyId(authUser.companyName || authUser.name || 'company');
+  const now = new Date().toISOString();
+
+  const result = await queryWithFallback(
+    `INSERT INTO engagements (
+      requester_user_id, company_id, vendor_id, title, status,
+      pricing_model, consultant_fee, fee_currency, started_at, created_at, updated_at
+    ) VALUES ($1, $2, $3, $4, 'active', $5, $6, $7, $8, $8, $8)
+    RETURNING id, requester_user_id, company_id, vendor_id, title, status, pricing_model, consultant_fee, fee_currency, started_at, created_at, updated_at`,
+    [authUser.id, companyId, vendorId, title, normalizedPricing, normalizedFee, normalizedCurrency, now],
+    () => {
+      const row = {
+        id: fallbackEngagementNextId++,
+        requester_user_id: String(authUser.id),
+        company_id: companyId,
+        vendor_id: vendorId,
+        title,
+        status: 'active',
+        pricing_model: normalizedPricing,
+        consultant_fee: normalizedFee,
+        fee_currency: normalizedCurrency,
+        started_at: now,
+        created_at: now,
+        updated_at: now,
+      };
+      fallbackEngagements.push({
+        id: row.id,
+        requesterUserId: String(authUser.id),
+        companyId,
+        vendorId,
+        title,
+        status: 'active',
+        pricingModel: normalizedPricing,
+        consultantFee: normalizedFee,
+        feeCurrency: normalizedCurrency,
+        startedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+      persistFallbackStore();
+      return { rowCount: 1, rows: [row] };
+    }
+  );
+
+  if (introRequestId) {
+    await queryWithFallback(
+      `UPDATE intro_requests
+       SET status = 'accepted', updated_at = $2
+       WHERE id = $1 AND requester_user_id = $3`,
+      [introRequestId, now, authUser.id],
+      () => {
+        const req = fallbackIntroRequests.find((entry) => entry.id === introRequestId && String(entry.requesterUserId) === String(authUser.id));
+        if (req) {
+          req.status = 'accepted';
+          req.updatedAt = now;
+          persistFallbackStore();
+        }
+        return { rowCount: req ? 1 : 0, rows: [] };
+      }
+    );
+  }
+
+  const engagement = parseEngagementRow(result.rows[0]);
+  await addEngagementMessage({ authUser, engagementId: engagement.id, channel: 'note', body: `Engagement started: ${title}` });
+  return engagement;
+}
+
+export async function getEngagementsByUser(authUser) {
+  const result = await queryWithFallback(
+    `SELECT id, requester_user_id, company_id, vendor_id, title, status, pricing_model, consultant_fee, fee_currency, started_at, created_at, updated_at
+     FROM engagements
+     WHERE requester_user_id = $1 OR company_id = $2
+     ORDER BY created_at DESC`,
+    [authUser.id, authUser.companyId || ''],
+    () => ({
+      rowCount: fallbackEngagements.length,
+      rows: fallbackEngagements
+        .filter((entry) => String(entry.requesterUserId) === String(authUser.id) || (authUser.companyId && entry.companyId === authUser.companyId))
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .map((entry) => ({
+          id: entry.id,
+          requester_user_id: entry.requesterUserId,
+          company_id: entry.companyId,
+          vendor_id: entry.vendorId,
+          title: entry.title,
+          status: entry.status,
+          pricing_model: entry.pricingModel,
+          consultant_fee: entry.consultantFee,
+          fee_currency: entry.feeCurrency,
+          started_at: entry.startedAt,
+          created_at: entry.createdAt,
+          updated_at: entry.updatedAt,
+        }))
+    })
+  );
+
+  return result.rows.map(parseEngagementRow);
+}
+
+export async function getEngagementWorkspace(authUser, engagementId) {
+  const engagementRows = await queryWithFallback(
+    `SELECT id, requester_user_id, company_id, vendor_id, title, status, pricing_model, consultant_fee, fee_currency, started_at, created_at, updated_at
+     FROM engagements WHERE id = $1 LIMIT 1`,
+    [engagementId],
+    () => {
+      const found = fallbackEngagements.find((entry) => entry.id === engagementId);
+      if (!found) return { rowCount: 0, rows: [] };
+      return {
+        rowCount: 1,
+        rows: [{
+          id: found.id,
+          requester_user_id: found.requesterUserId,
+          company_id: found.companyId,
+          vendor_id: found.vendorId,
+          title: found.title,
+          status: found.status,
+          pricing_model: found.pricingModel,
+          consultant_fee: found.consultantFee,
+          fee_currency: found.feeCurrency,
+          started_at: found.startedAt,
+          created_at: found.createdAt,
+          updated_at: found.updatedAt,
+        }]
+      };
+    }
+  );
+
+  if (engagementRows.rowCount === 0) {
+    const error = new Error('Engagement not found');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const engagement = parseEngagementRow(engagementRows.rows[0]);
+  if (!canAccessEngagement(authUser, engagement)) {
+    const error = new Error('You do not have access to this engagement');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const [messagesResult, milestonesResult, callsResult, outcomeResult, paymentsResult] = await Promise.all([
+    queryWithFallback(
+      `SELECT id, engagement_id, author_user_id, author_name, channel, body, created_at
+       FROM engagement_messages WHERE engagement_id = $1 ORDER BY created_at ASC`,
+      [engagement.id],
+      () => ({
+        rowCount: fallbackEngagementMessages.length,
+        rows: fallbackEngagementMessages
+          .filter((entry) => entry.engagementId === engagement.id)
+          .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+          .map((entry) => ({
+            id: entry.id,
+            engagement_id: entry.engagementId,
+            author_user_id: entry.authorUserId,
+            author_name: entry.authorName,
+            channel: entry.channel,
+            body: entry.body,
+            created_at: entry.createdAt,
+          }))
+      })
+    ),
+    queryWithFallback(
+      `SELECT id, engagement_id, title, amount, status, due_date, created_at, updated_at
+       FROM engagement_milestones WHERE engagement_id = $1 ORDER BY created_at ASC`,
+      [engagement.id],
+      () => ({
+        rowCount: fallbackMilestones.length,
+        rows: fallbackMilestones
+          .filter((entry) => entry.engagementId === engagement.id)
+          .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+          .map((entry) => ({
+            id: entry.id,
+            engagement_id: entry.engagementId,
+            title: entry.title,
+            amount: entry.amount,
+            status: entry.status,
+            due_date: entry.dueDate,
+            created_at: entry.createdAt,
+            updated_at: entry.updatedAt,
+          }))
+      })
+    ),
+    queryWithFallback(
+      `SELECT id, engagement_id, provider, meeting_url, agenda, scheduled_at, created_by_user_id, created_at
+       FROM engagement_calls WHERE engagement_id = $1 ORDER BY scheduled_at ASC`,
+      [engagement.id],
+      () => ({
+        rowCount: fallbackCalls.length,
+        rows: fallbackCalls
+          .filter((entry) => entry.engagementId === engagement.id)
+          .sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt))
+          .map((entry) => ({
+            id: entry.id,
+            engagement_id: entry.engagementId,
+            provider: entry.provider,
+            meeting_url: entry.meetingUrl,
+            agenda: entry.agenda,
+            scheduled_at: entry.scheduledAt,
+            created_by_user_id: entry.createdByUserId,
+            created_at: entry.createdAt,
+          }))
+      })
+    ),
+    queryWithFallback(
+      `SELECT engagement_id, baseline_growth, current_growth, baseline_retention, current_retention,
+              baseline_pipeline, current_pipeline, roi_percent, last_updated_at
+       FROM engagement_outcomes WHERE engagement_id = $1 LIMIT 1`,
+      [engagement.id],
+      () => {
+        const found = fallbackOutcomes.find((entry) => entry.engagementId === engagement.id);
+        if (!found) return { rowCount: 0, rows: [] };
+        return {
+          rowCount: 1,
+          rows: [{
+            engagement_id: found.engagementId,
+            baseline_growth: found.baselineGrowth,
+            current_growth: found.currentGrowth,
+            baseline_retention: found.baselineRetention,
+            current_retention: found.currentRetention,
+            baseline_pipeline: found.baselinePipeline,
+            current_pipeline: found.currentPipeline,
+            roi_percent: found.roiPercent,
+            last_updated_at: found.lastUpdatedAt,
+          }]
+        };
+      }
+    ),
+    queryWithFallback(
+      `SELECT id, engagement_id, milestone_id, provider, event_type, status, amount, currency, reference, note, created_at
+       FROM engagement_payments WHERE engagement_id = $1 ORDER BY created_at DESC`,
+      [engagement.id],
+      () => ({
+        rowCount: fallbackPaymentEvents.length,
+        rows: fallbackPaymentEvents
+          .filter((entry) => entry.engagementId === engagement.id)
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+          .map((entry) => ({
+            id: entry.id,
+            engagement_id: entry.engagementId,
+            milestone_id: entry.milestoneId,
+            provider: entry.provider,
+            event_type: entry.eventType,
+            status: entry.status,
+            amount: entry.amount,
+            currency: entry.currency,
+            reference: entry.reference,
+            note: entry.note,
+            created_at: entry.createdAt,
+          }))
+      })
+    ),
+  ]);
+
+  const messages = messagesResult.rows.map(parseEngagementMessageRow);
+  const milestones = milestonesResult.rows.map(parseMilestoneRow);
+  const calls = callsResult.rows.map(parseCallRow);
+  const payments = paymentsResult.rows.map(parsePaymentEventRow);
+  const outcome = outcomeResult.rowCount
+    ? parseOutcomeRow(outcomeResult.rows[0])
+    : {
+        engagementId: engagement.id,
+        baselineGrowth: 0,
+        currentGrowth: 0,
+        baselineRetention: 0,
+        currentRetention: 0,
+        baselinePipeline: 0,
+        currentPipeline: 0,
+        roiPercent: 0,
+        lastUpdatedAt: null,
+      };
+
+  return { engagement, messages, milestones, calls, outcome, payments };
+}
+
+export async function addEngagementMessage({ authUser, engagementId, channel = 'chat', body }) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const normalizedChannel = MESSAGE_CHANNELS.has(channel) ? channel : 'chat';
+  const createdAt = new Date().toISOString();
+
+  const result = await queryWithFallback(
+    `INSERT INTO engagement_messages (engagement_id, author_user_id, author_name, channel, body, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, engagement_id, author_user_id, author_name, channel, body, created_at`,
+    [workspace.engagement.id, authUser.id, authUser.name, normalizedChannel, body, createdAt],
+    () => {
+      const row = {
+        id: fallbackMessageNextId++,
+        engagement_id: workspace.engagement.id,
+        author_user_id: String(authUser.id),
+        author_name: authUser.name,
+        channel: normalizedChannel,
+        body,
+        created_at: createdAt,
+      };
+      fallbackEngagementMessages.push({
+        id: row.id,
+        engagementId: row.engagement_id,
+        authorUserId: row.author_user_id,
+        authorName: row.author_name,
+        channel: row.channel,
+        body: row.body,
+        createdAt: row.created_at,
+      });
+      persistFallbackStore();
+      return { rowCount: 1, rows: [row] };
+    }
+  );
+
+  const message = parseEngagementMessageRow(result.rows[0]);
+  if (String(workspace.engagement.requesterUserId) !== String(authUser.id)) {
+    await createUserNotification({
+      userId: workspace.engagement.requesterUserId,
+      type: 'engagement-message',
+      title: `New message in engagement #${workspace.engagement.id}`,
+      body: `${authUser.name}: ${body.slice(0, 160)}`,
+      relatedEngagementId: workspace.engagement.id,
+    });
+  }
+  return message;
+}
+
+export async function getEngagementMessages(authUser, engagementId) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const result = await queryWithFallback(
+    `SELECT id, engagement_id, author_user_id, author_name, channel, body, created_at
+     FROM engagement_messages WHERE engagement_id = $1 ORDER BY created_at ASC`,
+    [workspace.engagement.id],
+    () => ({
+      rowCount: fallbackEngagementMessages.length,
+      rows: fallbackEngagementMessages
+        .filter((entry) => entry.engagementId === workspace.engagement.id)
+        .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+        .map((entry) => ({
+          id: entry.id,
+          engagement_id: entry.engagementId,
+          author_user_id: entry.authorUserId,
+          author_name: entry.authorName,
+          channel: entry.channel,
+          body: entry.body,
+          created_at: entry.createdAt,
+        }))
+    })
+  );
+
+  return result.rows.map(parseEngagementMessageRow);
+}
+
+export async function addEngagementMilestone({ authUser, engagementId, title, amount = 0, dueDate = null }) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const now = new Date().toISOString();
+  const normalizedAmount = Math.max(0, Number(amount) || 0);
+
+  const result = await queryWithFallback(
+    `INSERT INTO engagement_milestones (engagement_id, title, amount, status, payment_provider, payment_reference, due_date, created_at, updated_at)
+     VALUES ($1, $2, $3, 'planned', NULL, NULL, $4, $5, $5)
+     RETURNING id, engagement_id, title, amount, status, payment_provider, payment_reference, due_date, created_at, updated_at`,
+    [workspace.engagement.id, title, normalizedAmount, dueDate, now],
+    () => {
+      const row = {
+        id: fallbackMilestoneNextId++,
+        engagement_id: workspace.engagement.id,
+        title,
+        amount: normalizedAmount,
+        status: 'planned',
+        due_date: dueDate,
+        created_at: now,
+        updated_at: now,
+      };
+      fallbackMilestones.push({
+        id: row.id,
+        engagementId: row.engagement_id,
+        title,
+        amount: normalizedAmount,
+        status: 'planned',
+        paymentProvider: '',
+        paymentReference: '',
+        dueDate: dueDate || null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      persistFallbackStore();
+      return { rowCount: 1, rows: [row] };
+    }
+  );
+
+  return parseMilestoneRow(result.rows[0]);
+}
+
+export async function getEngagementMilestones(authUser, engagementId) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const result = await queryWithFallback(
+    `SELECT id, engagement_id, title, amount, status, payment_provider, payment_reference, due_date, created_at, updated_at
+     FROM engagement_milestones WHERE engagement_id = $1 ORDER BY created_at ASC`,
+    [workspace.engagement.id],
+    () => ({
+      rowCount: fallbackMilestones.length,
+      rows: fallbackMilestones
+        .filter((entry) => entry.engagementId === workspace.engagement.id)
+        .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+        .map((entry) => ({
+          id: entry.id,
+          engagement_id: entry.engagementId,
+          title: entry.title,
+          amount: entry.amount,
+          status: entry.status,
+          payment_provider: entry.paymentProvider || null,
+          payment_reference: entry.paymentReference || null,
+          due_date: entry.dueDate,
+          created_at: entry.createdAt,
+          updated_at: entry.updatedAt,
+        }))
+    })
+  );
+  return result.rows.map(parseMilestoneRow);
+}
+
+export async function updateEngagementMilestoneStatus({ authUser, engagementId, milestoneId, status }) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const nextStatus = MILESTONE_STATUSES.has(status) ? status : 'planned';
+  if (nextStatus === 'paid' && !['Founder', 'Admin'].includes(String(authUser.role || ''))) {
+    const error = new Error('Only Founder or Admin can mark milestones as paid');
+    error.statusCode = 403;
+    throw error;
+  }
+  const now = new Date().toISOString();
+  const result = await queryWithFallback(
+    `UPDATE engagement_milestones
+     SET status = $3, updated_at = $4
+     WHERE id = $1 AND engagement_id = $2
+     RETURNING id, engagement_id, title, amount, status, payment_provider, payment_reference, due_date, created_at, updated_at`,
+    [milestoneId, workspace.engagement.id, nextStatus, now],
+    () => {
+      const milestone = fallbackMilestones.find((entry) => entry.id === milestoneId && entry.engagementId === workspace.engagement.id);
+      if (!milestone) return { rowCount: 0, rows: [] };
+      milestone.status = nextStatus;
+      milestone.updatedAt = now;
+      persistFallbackStore();
+      return {
+        rowCount: 1,
+        rows: [{
+          id: milestone.id,
+          engagement_id: milestone.engagementId,
+          title: milestone.title,
+          amount: milestone.amount,
+          status: milestone.status,
+          payment_provider: milestone.paymentProvider || null,
+          payment_reference: milestone.paymentReference || null,
+          due_date: milestone.dueDate,
+          created_at: milestone.createdAt,
+          updated_at: milestone.updatedAt,
+        }]
+      };
+    }
+  );
+
+  if (result.rowCount === 0) {
+    const error = new Error('Milestone not found');
+    error.statusCode = 404;
+    throw error;
+  }
+  const updated = parseMilestoneRow(result.rows[0]);
+  await createUserNotification({
+    userId: workspace.engagement.requesterUserId,
+    type: 'milestone-status',
+    title: `Milestone updated to ${updated.status}`,
+    body: `${updated.title} is now ${updated.status}.`,
+    relatedEngagementId: workspace.engagement.id,
+  });
+  return updated;
+}
+
+export async function scheduleEngagementCall({ authUser, engagementId, provider, meetingUrl, agenda = '', scheduledAt }) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const now = new Date().toISOString();
+
+  const result = await queryWithFallback(
+    `INSERT INTO engagement_calls (engagement_id, provider, meeting_url, agenda, scheduled_at, created_by_user_id, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     RETURNING id, engagement_id, provider, meeting_url, agenda, scheduled_at, created_by_user_id, created_at`,
+    [workspace.engagement.id, provider, meetingUrl, agenda || null, scheduledAt, authUser.id, now],
+    () => {
+      const row = {
+        id: fallbackCallNextId++,
+        engagement_id: workspace.engagement.id,
+        provider,
+        meeting_url: meetingUrl,
+        agenda: agenda || null,
+        scheduled_at: scheduledAt,
+        created_by_user_id: String(authUser.id),
+        created_at: now,
+      };
+      fallbackCalls.push({
+        id: row.id,
+        engagementId: row.engagement_id,
+        provider: row.provider,
+        meetingUrl: row.meeting_url,
+        agenda: row.agenda,
+        scheduledAt: row.scheduled_at,
+        createdByUserId: row.created_by_user_id,
+        createdAt: row.created_at,
+      });
+      persistFallbackStore();
+      return { rowCount: 1, rows: [row] };
+    }
+  );
+
+  const call = parseCallRow(result.rows[0]);
+  await createUserNotification({
+    userId: workspace.engagement.requesterUserId,
+    type: 'engagement-call',
+    title: 'Call scheduled',
+    body: `${provider.toUpperCase()} call scheduled for ${new Date(scheduledAt).toLocaleString()}`,
+    relatedEngagementId: workspace.engagement.id,
+  });
+  return call;
+}
+
+export async function getEngagementCalls(authUser, engagementId) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const result = await queryWithFallback(
+    `SELECT id, engagement_id, provider, meeting_url, agenda, scheduled_at, created_by_user_id, created_at
+     FROM engagement_calls WHERE engagement_id = $1 ORDER BY scheduled_at ASC`,
+    [workspace.engagement.id],
+    () => ({
+      rowCount: fallbackCalls.length,
+      rows: fallbackCalls
+        .filter((entry) => entry.engagementId === workspace.engagement.id)
+        .sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt))
+        .map((entry) => ({
+          id: entry.id,
+          engagement_id: entry.engagementId,
+          provider: entry.provider,
+          meeting_url: entry.meetingUrl,
+          agenda: entry.agenda,
+          scheduled_at: entry.scheduledAt,
+          created_by_user_id: entry.createdByUserId,
+          created_at: entry.createdAt,
+        }))
+    })
+  );
+  return result.rows.map(parseCallRow);
+}
+
+export async function upsertEngagementOutcome({ authUser, engagementId, baselineGrowth = 0, currentGrowth = 0, baselineRetention = 0, currentRetention = 0, baselinePipeline = 0, currentPipeline = 0 }) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const data = {
+    baselineGrowth: Number(baselineGrowth) || 0,
+    currentGrowth: Number(currentGrowth) || 0,
+    baselineRetention: Number(baselineRetention) || 0,
+    currentRetention: Number(currentRetention) || 0,
+    baselinePipeline: Number(baselinePipeline) || 0,
+    currentPipeline: Number(currentPipeline) || 0,
+  };
+  const baselineRevenue = data.baselinePipeline;
+  const revenueLift = data.currentPipeline - data.baselinePipeline;
+  const roiPercent = baselineRevenue > 0 ? (revenueLift / baselineRevenue) * 100 : 0;
+  const now = new Date().toISOString();
+
+  const result = await queryWithFallback(
+    `INSERT INTO engagement_outcomes (
+      engagement_id, baseline_growth, current_growth, baseline_retention, current_retention,
+      baseline_pipeline, current_pipeline, roi_percent, last_updated_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    ON CONFLICT (engagement_id)
+    DO UPDATE SET
+      baseline_growth = EXCLUDED.baseline_growth,
+      current_growth = EXCLUDED.current_growth,
+      baseline_retention = EXCLUDED.baseline_retention,
+      current_retention = EXCLUDED.current_retention,
+      baseline_pipeline = EXCLUDED.baseline_pipeline,
+      current_pipeline = EXCLUDED.current_pipeline,
+      roi_percent = EXCLUDED.roi_percent,
+      last_updated_at = EXCLUDED.last_updated_at
+    RETURNING engagement_id, baseline_growth, current_growth, baseline_retention, current_retention, baseline_pipeline, current_pipeline, roi_percent, last_updated_at`,
+    [workspace.engagement.id, data.baselineGrowth, data.currentGrowth, data.baselineRetention, data.currentRetention, data.baselinePipeline, data.currentPipeline, roiPercent, now],
+    () => {
+      const index = fallbackOutcomes.findIndex((entry) => entry.engagementId === workspace.engagement.id);
+      const next = {
+        engagementId: workspace.engagement.id,
+        baselineGrowth: data.baselineGrowth,
+        currentGrowth: data.currentGrowth,
+        baselineRetention: data.baselineRetention,
+        currentRetention: data.currentRetention,
+        baselinePipeline: data.baselinePipeline,
+        currentPipeline: data.currentPipeline,
+        roiPercent,
+        lastUpdatedAt: now,
+      };
+      if (index >= 0) fallbackOutcomes[index] = next;
+      else fallbackOutcomes.push(next);
+      persistFallbackStore();
+      return {
+        rowCount: 1,
+        rows: [{
+          engagement_id: next.engagementId,
+          baseline_growth: next.baselineGrowth,
+          current_growth: next.currentGrowth,
+          baseline_retention: next.baselineRetention,
+          current_retention: next.currentRetention,
+          baseline_pipeline: next.baselinePipeline,
+          current_pipeline: next.currentPipeline,
+          roi_percent: next.roiPercent,
+          last_updated_at: next.lastUpdatedAt,
+        }]
+      };
+    }
+  );
+
+  const outcome = parseOutcomeRow(result.rows[0]);
+  await createUserNotification({
+    userId: workspace.engagement.requesterUserId,
+    type: 'engagement-outcome',
+    title: 'Outcome snapshot updated',
+    body: `ROI is now ${outcome.roiPercent.toFixed(2)}% for engagement #${workspace.engagement.id}.`,
+    relatedEngagementId: workspace.engagement.id,
+  });
+  return outcome;
+}
+
+export async function getEngagementMilestoneById(authUser, engagementId, milestoneId) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const result = await queryWithFallback(
+    `SELECT id, engagement_id, title, amount, status, payment_provider, payment_reference, due_date, created_at, updated_at
+     FROM engagement_milestones
+     WHERE id = $1 AND engagement_id = $2
+     LIMIT 1`,
+    [milestoneId, workspace.engagement.id],
+    () => {
+      const found = fallbackMilestones.find((entry) => entry.id === milestoneId && entry.engagementId === workspace.engagement.id);
+      if (!found) return { rowCount: 0, rows: [] };
+      return {
+        rowCount: 1,
+        rows: [{
+          id: found.id,
+          engagement_id: found.engagementId,
+          title: found.title,
+          amount: found.amount,
+          status: found.status,
+          payment_provider: found.paymentProvider || null,
+          payment_reference: found.paymentReference || null,
+          due_date: found.dueDate,
+          created_at: found.createdAt,
+          updated_at: found.updatedAt,
+        }]
+      };
+    }
+  );
+
+  if (result.rowCount === 0) {
+    const error = new Error('Milestone not found');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  return parseMilestoneRow(result.rows[0]);
+}
+
+export async function setMilestonePaymentReference({ authUser, engagementId, milestoneId, provider, reference }) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const now = new Date().toISOString();
+  const result = await queryWithFallback(
+    `UPDATE engagement_milestones
+     SET payment_provider = $3, payment_reference = $4, status = 'funded', updated_at = $5
+     WHERE id = $1 AND engagement_id = $2
+     RETURNING id, engagement_id, title, amount, status, payment_provider, payment_reference, due_date, created_at, updated_at`,
+    [milestoneId, workspace.engagement.id, provider, reference, now],
+    () => {
+      const found = fallbackMilestones.find((entry) => entry.id === milestoneId && entry.engagementId === workspace.engagement.id);
+      if (!found) return { rowCount: 0, rows: [] };
+      found.paymentProvider = provider;
+      found.paymentReference = reference;
+      found.status = 'funded';
+      found.updatedAt = now;
+      persistFallbackStore();
+      return {
+        rowCount: 1,
+        rows: [{
+          id: found.id,
+          engagement_id: found.engagementId,
+          title: found.title,
+          amount: found.amount,
+          status: found.status,
+          payment_provider: found.paymentProvider,
+          payment_reference: found.paymentReference,
+          due_date: found.dueDate,
+          created_at: found.createdAt,
+          updated_at: found.updatedAt,
+        }]
+      };
+    }
+  );
+
+  if (result.rowCount === 0) {
+    const error = new Error('Milestone not found');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  await createUserNotification({
+    userId: workspace.engagement.requesterUserId,
+    type: 'milestone-funded',
+    title: 'Milestone funded',
+    body: `Payment session created for milestone #${milestoneId}.`,
+    relatedEngagementId: workspace.engagement.id,
+  });
+
+  await createPaymentEvent({
+    engagementId: workspace.engagement.id,
+    milestoneId,
+    provider,
+    eventType: 'checkout_created',
+    status: 'funded',
+    amount: Number(result.rows[0].amount) || 0,
+    currency: 'USD',
+    reference,
+    note: provider === 'stripe' ? 'Stripe checkout session created' : 'Manual funding session created'
+  });
+
+  return parseMilestoneRow(result.rows[0]);
+}
+
+export async function markMilestonePaidByReference(paymentReference) {
+  if (!paymentReference) {
+    const error = new Error('Payment reference is required');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const now = new Date().toISOString();
+  const result = await queryWithFallback(
+    `UPDATE engagement_milestones m
+     SET status = 'paid', updated_at = $2
+     FROM engagements e
+     WHERE m.payment_reference = $1 AND e.id = m.engagement_id
+     RETURNING m.id, m.engagement_id, m.title, m.amount, m.status, m.payment_provider, m.payment_reference, m.due_date, m.created_at, m.updated_at, e.requester_user_id`,
+    [paymentReference, now],
+    () => {
+      const found = fallbackMilestones.find((entry) => entry.paymentReference === paymentReference);
+      if (!found) return { rowCount: 0, rows: [] };
+      found.status = 'paid';
+      found.updatedAt = now;
+      const engagement = fallbackEngagements.find((entry) => entry.id === found.engagementId);
+      persistFallbackStore();
+      return {
+        rowCount: 1,
+        rows: [{
+          id: found.id,
+          engagement_id: found.engagementId,
+          title: found.title,
+          amount: found.amount,
+          status: found.status,
+          payment_provider: found.paymentProvider || null,
+          payment_reference: found.paymentReference || null,
+          due_date: found.dueDate,
+          created_at: found.createdAt,
+          updated_at: found.updatedAt,
+          requester_user_id: engagement?.requesterUserId || null,
+        }]
+      };
+    }
+  );
+
+  if (result.rowCount === 0) {
+    return null;
+  }
+
+  const row = result.rows[0];
+  if (row.requester_user_id) {
+    await createUserNotification({
+      userId: row.requester_user_id,
+      type: 'milestone-paid',
+      title: 'Milestone paid',
+      body: `${row.title} has been marked paid.`,
+      relatedEngagementId: row.engagement_id,
+    });
+  }
+
+  await createPaymentEvent({
+    engagementId: row.engagement_id,
+    milestoneId: row.id,
+    provider: row.payment_provider || 'manual',
+    eventType: 'checkout_completed',
+    status: 'paid',
+    amount: Number(row.amount) || 0,
+    currency: 'USD',
+    reference: row.payment_reference || paymentReference,
+    note: 'Payment confirmed and milestone marked as paid'
+  });
+
+  return parseMilestoneRow(row);
+}
+
+export async function createUserNotification({ userId, type, title, body, relatedEngagementId = null }) {
+  if (!userId || !title || !body) return null;
+
+  const createdAt = new Date().toISOString();
+  const result = await queryWithFallback(
+    `INSERT INTO user_notifications (user_id, type, title, body, related_engagement_id, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, user_id, type, title, body, related_engagement_id, read_at, created_at`,
+    [Number(userId), type || 'system', title, body, relatedEngagementId, createdAt],
+    () => {
+      const row = {
+        id: fallbackNotificationNextId++,
+        user_id: String(userId),
+        type: type || 'system',
+        title,
+        body,
+        related_engagement_id: relatedEngagementId,
+        read_at: null,
+        created_at: createdAt,
+      };
+      fallbackNotifications.push({
+        id: row.id,
+        userId: String(userId),
+        type: row.type,
+        title: row.title,
+        body: row.body,
+        relatedEngagementId: row.related_engagement_id,
+        readAt: row.read_at,
+        createdAt: row.created_at,
+      });
+      persistFallbackStore();
+      return { rowCount: 1, rows: [row] };
+    }
+  );
+
+  return parseNotificationRow(result.rows[0]);
+}
+
+export async function getUserNotifications(userId) {
+  const result = await queryWithFallback(
+    `SELECT id, user_id, type, title, body, related_engagement_id, read_at, created_at
+     FROM user_notifications
+     WHERE user_id = $1
+     ORDER BY created_at DESC`,
+    [Number(userId)],
+    () => ({
+      rowCount: fallbackNotifications.length,
+      rows: fallbackNotifications
+        .filter((entry) => String(entry.userId) === String(userId))
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .map((entry) => ({
+          id: entry.id,
+          user_id: entry.userId,
+          type: entry.type,
+          title: entry.title,
+          body: entry.body,
+          related_engagement_id: entry.relatedEngagementId,
+          read_at: entry.readAt,
+          created_at: entry.createdAt,
+        }))
+    })
+  );
+
+  return result.rows.map(parseNotificationRow);
+}
+
+export async function markUserNotificationRead(userId, notificationId) {
+  const readAt = new Date().toISOString();
+  const result = await queryWithFallback(
+    `UPDATE user_notifications
+     SET read_at = $3
+     WHERE id = $1 AND user_id = $2
+     RETURNING id, user_id, type, title, body, related_engagement_id, read_at, created_at`,
+    [notificationId, Number(userId), readAt],
+    () => {
+      const found = fallbackNotifications.find((entry) => entry.id === notificationId && String(entry.userId) === String(userId));
+      if (!found) return { rowCount: 0, rows: [] };
+      found.readAt = readAt;
+      persistFallbackStore();
+      return {
+        rowCount: 1,
+        rows: [{
+          id: found.id,
+          user_id: found.userId,
+          type: found.type,
+          title: found.title,
+          body: found.body,
+          related_engagement_id: found.relatedEngagementId,
+          read_at: found.readAt,
+          created_at: found.createdAt,
+        }]
+      };
+    }
+  );
+
+  if (result.rowCount === 0) {
+    const error = new Error('Notification not found');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  return parseNotificationRow(result.rows[0]);
+}
+
+export async function createPaymentEvent({ engagementId, milestoneId = null, provider = 'manual', eventType = 'event', status = 'pending', amount = 0, currency = 'USD', reference = '', note = '' }) {
+  const createdAt = new Date().toISOString();
+  const normalizedAmount = Math.max(0, Number(amount) || 0);
+  const normalizedCurrency = String(currency || 'USD').toUpperCase().slice(0, 10) || 'USD';
+  const result = await queryWithFallback(
+    `INSERT INTO engagement_payments (
+      engagement_id, milestone_id, provider, event_type, status, amount, currency, reference, note, created_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    RETURNING id, engagement_id, milestone_id, provider, event_type, status, amount, currency, reference, note, created_at`,
+    [engagementId, milestoneId, provider, eventType, status, normalizedAmount, normalizedCurrency, reference || null, note || null, createdAt],
+    () => {
+      const row = {
+        id: fallbackPaymentEventNextId++,
+        engagement_id: engagementId,
+        milestone_id: milestoneId,
+        provider,
+        event_type: eventType,
+        status,
+        amount: normalizedAmount,
+        currency: normalizedCurrency,
+        reference: reference || null,
+        note: note || null,
+        created_at: createdAt,
+      };
+      fallbackPaymentEvents.push({
+        id: row.id,
+        engagementId: row.engagement_id,
+        milestoneId: row.milestone_id,
+        provider: row.provider,
+        eventType: row.event_type,
+        status: row.status,
+        amount: row.amount,
+        currency: row.currency,
+        reference: row.reference,
+        note: row.note,
+        createdAt: row.created_at,
+      });
+      persistFallbackStore();
+      return { rowCount: 1, rows: [row] };
+    }
+  );
+  return parsePaymentEventRow(result.rows[0]);
+}
+
+export async function getEngagementPayments(authUser, engagementId) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const result = await queryWithFallback(
+    `SELECT id, engagement_id, milestone_id, provider, event_type, status, amount, currency, reference, note, created_at
+     FROM engagement_payments
+     WHERE engagement_id = $1
+     ORDER BY created_at DESC`,
+    [workspace.engagement.id],
+    () => ({
+      rowCount: fallbackPaymentEvents.length,
+      rows: fallbackPaymentEvents
+        .filter((entry) => entry.engagementId === workspace.engagement.id)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .map((entry) => ({
+          id: entry.id,
+          engagement_id: entry.engagementId,
+          milestone_id: entry.milestoneId,
+          provider: entry.provider,
+          event_type: entry.eventType,
+          status: entry.status,
+          amount: entry.amount,
+          currency: entry.currency,
+          reference: entry.reference,
+          note: entry.note,
+          created_at: entry.createdAt,
+        }))
+    })
+  );
+
+  return result.rows.map(parsePaymentEventRow);
+}
+
+export async function reserveWebhookEvent(eventId, eventType = 'unknown') {
+  if (!eventId) {
+    return false;
+  }
+
+  const result = await queryWithFallback(
+    `INSERT INTO billing_webhook_events (event_id, event_type)
+     VALUES ($1, $2)
+     ON CONFLICT (event_id) DO NOTHING
+     RETURNING id`,
+    [eventId, eventType],
+    () => {
+      if (fallbackProcessedWebhooks.some((entry) => entry.eventId === eventId)) {
+        return { rowCount: 0, rows: [] };
+      }
+
+      fallbackProcessedWebhooks.push({ eventId, eventType, processedAt: new Date().toISOString() });
+      persistFallbackStore();
+      return { rowCount: 1, rows: [{ id: fallbackProcessedWebhooks.length }] };
+    }
+  );
+
+  return result.rowCount > 0;
+}
+
+export async function getEngagementOutcome(authUser, engagementId) {
+  const workspace = await getEngagementWorkspace(authUser, engagementId);
+  const result = await queryWithFallback(
+    `SELECT engagement_id, baseline_growth, current_growth, baseline_retention, current_retention,
+            baseline_pipeline, current_pipeline, roi_percent, last_updated_at
+     FROM engagement_outcomes WHERE engagement_id = $1 LIMIT 1`,
+    [workspace.engagement.id],
+    () => {
+      const found = fallbackOutcomes.find((entry) => entry.engagementId === workspace.engagement.id);
+      if (!found) return { rowCount: 0, rows: [] };
+      return {
+        rowCount: 1,
+        rows: [{
+          engagement_id: found.engagementId,
+          baseline_growth: found.baselineGrowth,
+          current_growth: found.currentGrowth,
+          baseline_retention: found.baselineRetention,
+          current_retention: found.currentRetention,
+          baseline_pipeline: found.baselinePipeline,
+          current_pipeline: found.currentPipeline,
+          roi_percent: found.roiPercent,
+          last_updated_at: found.lastUpdatedAt,
+        }]
+      };
+    }
+  );
+
+  if (result.rowCount === 0) {
+    return {
+      engagementId: workspace.engagement.id,
+      baselineGrowth: 0,
+      currentGrowth: 0,
+      baselineRetention: 0,
+      currentRetention: 0,
+      baselinePipeline: 0,
+      currentPipeline: 0,
+      roiPercent: 0,
+      lastUpdatedAt: null,
+    };
+  }
+
+  return parseOutcomeRow(result.rows[0]);
+}
+
+function parseAdviceOfferRow(row) {
+  return {
+    id: row.id,
+    adviceRequestId: Number(row.advice_request_id),
+    helperUserId: String(row.helper_user_id),
+    helperName: row.helper_name,
+    message: row.message,
+    createdAt: row.created_at
+  };
+}
+
+function parseAdviceRequestRow(row, offers = []) {
+  return {
+    id: row.id,
+    authorUserId: String(row.author_user_id),
+    authorName: row.author_name,
+    companyId: row.company_id || '',
+    title: row.title,
+    detail: row.detail,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    offers: offers.map(parseAdviceOfferRow),
+    offerCount: offers.length
+  };
+}
+
+async function getAdviceOffersForRequest(adviceRequestId) {
+  const result = await queryWithFallback(
+    `SELECT id, advice_request_id, helper_user_id, helper_name, message, created_at
+     FROM advice_offers
+     WHERE advice_request_id = $1
+     ORDER BY created_at ASC`,
+    [adviceRequestId],
+    () => ({
+      rows: fallbackAdviceOffers
+        .filter((entry) => Number(entry.adviceRequestId) === Number(adviceRequestId))
+        .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+        .map((entry) => ({
+          id: entry.id,
+          advice_request_id: entry.adviceRequestId,
+          helper_user_id: entry.helperUserId,
+          helper_name: entry.helperName,
+          message: entry.message,
+          created_at: entry.createdAt
+        }))
+    })
+  );
+
+  return result.rows;
+}
+
+export async function createAdviceRequest({ authUser, title, detail }) {
+  const now = new Date().toISOString();
+  const companyId = authUser.companyId || null;
+
+  const result = await queryWithFallback(
+    `INSERT INTO advice_requests (
+      author_user_id, author_name, company_id, title, detail, status, created_at, updated_at
+    ) VALUES ($1, $2, $3, $4, $5, 'open', $6, $6)
+    RETURNING id, author_user_id, author_name, company_id, title, detail, status, created_at, updated_at`,
+    [authUser.id, authUser.name, companyId, title, detail, now],
+    () => {
+      const record = {
+        id: fallbackAdviceRequestNextId++,
+        authorUserId: String(authUser.id),
+        authorName: authUser.name,
+        companyId: companyId || '',
+        title,
+        detail,
+        status: 'open',
+        createdAt: now,
+        updatedAt: now
+      };
+      fallbackAdviceRequests.push(record);
+      persistFallbackStore();
+      return {
+        rowCount: 1,
+        rows: [{
+          id: record.id,
+          author_user_id: record.authorUserId,
+          author_name: record.authorName,
+          company_id: record.companyId || null,
+          title: record.title,
+          detail: record.detail,
+          status: record.status,
+          created_at: record.createdAt,
+          updated_at: record.updatedAt
+        }]
+      };
+    }
+  );
+
+  if (!result.rowCount) {
+    throw new Error('Failed to create advice request');
+  }
+
+  return parseAdviceRequestRow(result.rows[0], []);
+}
+
+export async function listAdviceRequests({ status = 'open' } = {}) {
+  const normalizedStatus = status === 'all' ? null : (status || 'open');
+  const result = await queryWithFallback(
+    normalizedStatus
+      ? `SELECT id, author_user_id, author_name, company_id, title, detail, status, created_at, updated_at
+         FROM advice_requests
+         WHERE status = $1
+         ORDER BY created_at DESC`
+      : `SELECT id, author_user_id, author_name, company_id, title, detail, status, created_at, updated_at
+         FROM advice_requests
+         ORDER BY created_at DESC`,
+    normalizedStatus ? [normalizedStatus] : [],
+    () => {
+      const rows = fallbackAdviceRequests
+        .filter((entry) => !normalizedStatus || entry.status === normalizedStatus)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .map((entry) => ({
+          id: entry.id,
+          author_user_id: entry.authorUserId,
+          author_name: entry.authorName,
+          company_id: entry.companyId || null,
+          title: entry.title,
+          detail: entry.detail,
+          status: entry.status,
+          created_at: entry.createdAt,
+          updated_at: entry.updatedAt
+        }));
+      return { rowCount: rows.length, rows };
+    }
+  );
+
+  const withOffers = await Promise.all(
+    result.rows.map(async (row) => {
+      const offers = await getAdviceOffersForRequest(row.id);
+      return parseAdviceRequestRow(row, offers);
+    })
+  );
+
+  return withOffers;
+}
+
+export async function closeAdviceRequest({ authUser, adviceRequestId }) {
+  const now = new Date().toISOString();
+  const result = await queryWithFallback(
+    `UPDATE advice_requests
+     SET status = 'closed', updated_at = $3
+     WHERE id = $1 AND author_user_id = $2 AND status = 'open'
+     RETURNING id, author_user_id, author_name, company_id, title, detail, status, created_at, updated_at`,
+    [adviceRequestId, authUser.id, now],
+    () => {
+      const entry = fallbackAdviceRequests.find(
+        (item) => Number(item.id) === Number(adviceRequestId)
+          && String(item.authorUserId) === String(authUser.id)
+          && item.status === 'open'
+      );
+      if (!entry) {
+        return { rowCount: 0, rows: [] };
+      }
+      entry.status = 'closed';
+      entry.updatedAt = now;
+      persistFallbackStore();
+      return {
+        rowCount: 1,
+        rows: [{
+          id: entry.id,
+          author_user_id: entry.authorUserId,
+          author_name: entry.authorName,
+          company_id: entry.companyId || null,
+          title: entry.title,
+          detail: entry.detail,
+          status: entry.status,
+          created_at: entry.createdAt,
+          updated_at: entry.updatedAt
+        }]
+      };
+    }
+  );
+
+  if (!result.rowCount) {
+    const error = new Error('Advice request not found or already closed');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const offers = await getAdviceOffersForRequest(result.rows[0].id);
+  return parseAdviceRequestRow(result.rows[0], offers);
+}
+
+export async function createAdviceOffer({ authUser, adviceRequestId, message }) {
+  const requests = await listAdviceRequests({ status: 'all' });
+  const target = requests.find((entry) => Number(entry.id) === Number(adviceRequestId));
+  if (!target) {
+    const error = new Error('Advice request not found');
+    error.statusCode = 404;
+    throw error;
+  }
+  if (target.status !== 'open') {
+    const error = new Error('This advice request is closed');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (String(target.authorUserId) === String(authUser.id)) {
+    const error = new Error('You cannot offer help on your own advice request');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const existingOffer = target.offers.find((offer) => String(offer.helperUserId) === String(authUser.id));
+  if (existingOffer) {
+    const error = new Error('You already offered help on this request');
+    error.statusCode = 409;
+    throw error;
+  }
+
+  const now = new Date().toISOString();
+  const result = await queryWithFallback(
+    `INSERT INTO advice_offers (advice_request_id, helper_user_id, helper_name, message, created_at)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING id, advice_request_id, helper_user_id, helper_name, message, created_at`,
+    [adviceRequestId, authUser.id, authUser.name, message, now],
+    () => {
+      const record = {
+        id: fallbackAdviceOfferNextId++,
+        adviceRequestId: Number(adviceRequestId),
+        helperUserId: String(authUser.id),
+        helperName: authUser.name,
+        message,
+        createdAt: now
+      };
+      fallbackAdviceOffers.push(record);
+      persistFallbackStore();
+      return {
+        rowCount: 1,
+        rows: [{
+          id: record.id,
+          advice_request_id: record.adviceRequestId,
+          helper_user_id: record.helperUserId,
+          helper_name: record.helperName,
+          message: record.message,
+          created_at: record.createdAt
+        }]
+      };
+    }
+  );
+
+  const offer = parseAdviceOfferRow(result.rows[0]);
+  await createUserNotification({
+    userId: target.authorUserId,
+    type: 'advice_offer',
+    title: 'New peer support offer',
+    body: `${authUser.name} offered help on “${target.title}”: ${message.slice(0, 160)}`
+  });
+
+  return {
+    offer,
+    request: {
+      ...target,
+      offers: [...target.offers, offer],
+      offerCount: target.offers.length + 1
+    }
+  };
 }
 
 export async function createIntroRequest({ userId, vendorId, message }) {
@@ -1376,5 +3137,105 @@ function parseIntroRequestRow(row) {
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+function parseEngagementRow(row) {
+  return {
+    id: row.id,
+    requesterUserId: String(row.requester_user_id),
+    companyId: row.company_id,
+    vendorId: row.vendor_id,
+    title: row.title,
+    status: row.status,
+    pricingModel: row.pricing_model,
+    consultantFee: Number(row.consultant_fee),
+    feeCurrency: row.fee_currency,
+    startedAt: row.started_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function parseEngagementMessageRow(row) {
+  return {
+    id: row.id,
+    engagementId: row.engagement_id,
+    authorUserId: String(row.author_user_id),
+    authorName: row.author_name || '',
+    channel: row.channel,
+    body: row.body,
+    createdAt: row.created_at,
+  };
+}
+
+function parseMilestoneRow(row) {
+  return {
+    id: row.id,
+    engagementId: row.engagement_id,
+    title: row.title,
+    amount: Number(row.amount),
+    status: row.status,
+    paymentProvider: row.payment_provider || '',
+    paymentReference: row.payment_reference || '',
+    dueDate: row.due_date,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function parseNotificationRow(row) {
+  return {
+    id: row.id,
+    userId: String(row.user_id),
+    type: row.type,
+    title: row.title,
+    body: row.body,
+    relatedEngagementId: row.related_engagement_id,
+    readAt: row.read_at,
+    createdAt: row.created_at,
+  };
+}
+
+function parsePaymentEventRow(row) {
+  return {
+    id: row.id,
+    engagementId: row.engagement_id,
+    milestoneId: row.milestone_id,
+    provider: row.provider,
+    eventType: row.event_type,
+    status: row.status,
+    amount: Number(row.amount),
+    currency: row.currency,
+    reference: row.reference || '',
+    note: row.note || '',
+    createdAt: row.created_at,
+  };
+}
+
+function parseCallRow(row) {
+  return {
+    id: row.id,
+    engagementId: row.engagement_id,
+    provider: row.provider,
+    meetingUrl: row.meeting_url,
+    agenda: row.agenda,
+    scheduledAt: row.scheduled_at,
+    createdByUserId: String(row.created_by_user_id),
+    createdAt: row.created_at,
+  };
+}
+
+function parseOutcomeRow(row) {
+  return {
+    engagementId: row.engagement_id,
+    baselineGrowth: Number(row.baseline_growth),
+    currentGrowth: Number(row.current_growth),
+    baselineRetention: Number(row.baseline_retention),
+    currentRetention: Number(row.current_retention),
+    baselinePipeline: Number(row.baseline_pipeline),
+    currentPipeline: Number(row.current_pipeline),
+    roiPercent: Number(row.roi_percent),
+    lastUpdatedAt: row.last_updated_at,
   };
 }

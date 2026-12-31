@@ -7,22 +7,52 @@ import 'dotenv/config';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const fallbackStorePath = process.env.STORE_FILE_PATH || path.join(__dirname, 'data', 'store.json');
+const schemaFilePath = path.join(__dirname, 'schema.sql');
 
-const databaseConfig = process.env.DATABASE_URL
-  ? { connectionString: process.env.DATABASE_URL }
-  : process.env.PGHOST
-    ? {
-        host: process.env.PGHOST,
-        port: process.env.PGPORT ? Number(process.env.PGPORT) : 5432,
-        user: process.env.PGUSER,
-        password: process.env.PGPASSWORD,
-        database: process.env.PGDATABASE,
-        ssl: process.env.PGSSLMODE && process.env.PGSSLMODE !== 'disable'
-          ? { rejectUnauthorized: false }
-          : undefined
-      }
-    : { connectionString: 'postgresql://postgres:postgres@localhost:5432/socialdb' };
-const pool = new Pool(databaseConfig);
+function hasUnresolvedTemplate(value) {
+  return /\$\{\{[^}]+\}\}/.test(String(value || ''));
+}
+
+function buildConnectionStringFromParts() {
+  const host = process.env.PGHOST;
+  const port = process.env.PGPORT;
+  const user = process.env.PGUSER;
+  const password = process.env.PGPASSWORD;
+  const database = process.env.PGDATABASE || process.env.POSTGRES_DB;
+
+  if (!host || !port || !user || !password || !database) {
+    return '';
+  }
+
+  return `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}/${database}`;
+}
+
+function resolveConnectionString() {
+  const explicitUrl = String(process.env.DATABASE_URL || '').trim();
+  if (explicitUrl && !hasUnresolvedTemplate(explicitUrl)) {
+    return explicitUrl;
+  }
+
+  const composed = buildConnectionStringFromParts();
+  if (composed) {
+    return composed;
+  }
+
+  return explicitUrl || 'postgresql://postgres:postgres@localhost:5432/socialdb';
+}
+
+function resolveSslConfig() {
+  const sslMode = String(process.env.PGSSLMODE || '').toLowerCase();
+  if (sslMode === 'require') {
+    return { rejectUnauthorized: false };
+  }
+  return undefined;
+}
+
+const pool = new Pool({
+  connectionString: resolveConnectionString(),
+  ssl: resolveSslConfig()
+});
 
 const memoryStore = {
   users: [],
@@ -34,6 +64,29 @@ const memoryStore = {
 let databaseReady = false;
 let usingMemoryFallback = false;
 let memoryTransaction = Promise.resolve();
+
+async function ensureSchema() {
+  try {
+    if (!fs.existsSync(schemaFilePath)) {
+      console.warn('Schema file not found, skipping PostgreSQL schema bootstrap.');
+      return;
+    }
+
+    const schemaSql = fs.readFileSync(schemaFilePath, 'utf8');
+    if (!schemaSql.trim()) {
+      console.warn('Schema file is empty, skipping PostgreSQL schema bootstrap.');
+      return;
+    }
+
+    await pool.query(schemaSql);
+    console.log('PostgreSQL schema bootstrap complete');
+  } catch (error) {
+    const details = [error?.code, error?.message]
+      .filter(Boolean)
+      .join(' | ');
+    console.warn(`PostgreSQL schema bootstrap failed: ${details || 'unknown error'}`);
+  }
+}
 
 function loadMemoryStore() {
   try {
@@ -106,11 +159,16 @@ async function ensureDatabase() {
 
   try {
     await pool.query('SELECT NOW()');
+    await ensureSchema();
     databaseReady = true;
     console.log('Connected to PostgreSQL');
   } catch (error) {
     usingMemoryFallback = true;
     databaseReady = true;
+    const details = [error?.code, error?.cause?.code, error?.message, error?.cause?.message]
+      .filter(Boolean)
+      .join(' | ');
+    console.warn(`PostgreSQL connection details: ${details || 'unknown error'}`);
     console.warn('PostgreSQL unavailable, using in-memory fallback store for auth and posts.');
   }
 }
@@ -130,9 +188,13 @@ function isConnectionError(error) {
 
     return (
       code === 'ECONNREFUSED' ||
+      code === 'ENOTFOUND' ||
+      code === 'EAI_AGAIN' ||
       code === '28P01' ||
       code === '08001' ||
       message.includes('econnrefused') ||
+      message.includes('enotfound') ||
+      message.includes('getaddrinfo') ||
       message.includes('connect econnrefused') ||
       message.includes('connection terminated') ||
       message.includes('timeout exceeded')
@@ -159,14 +221,21 @@ function queryMemory(text, params = []) {
     return createMemoryResult(match ? [{ id: match.id }] : []);
   }
 
-  if (normalized.includes('SELECT ID, NAME, EMAIL, ROLE, PASSWORD_HASH FROM USERS WHERE EMAIL = $1')) {
+  if (normalized.includes('FROM USERS') && normalized.includes('WHERE EMAIL = $1') &&
+      normalized.includes('PASSWORD_HASH') && !normalized.includes('AND PASSWORD_HASH = $2')) {
     const [email] = params;
     const match = memoryStore.users.find((user) => user.email.toLowerCase() === email);
     return createMemoryResult(match ? [{ ...match }] : []);
   }
 
+  if (normalized.includes('SELECT ID FROM USERS WHERE ROLE = $1 AND COMPANY_ID = $2')) {
+    const [role, companyId] = params;
+    const match = memoryStore.users.find((user) => user.role === role && user.company_id === companyId);
+    return createMemoryResult(match ? [{ id: match.id }] : []);
+  }
+
   if (normalized.includes('INSERT INTO USERS')) {
-    const [name, email, passwordHash, role] = params;
+    const [name, email, passwordHash, role, companyId, companyName, companyDomain, linkedinCompanyUrl, companyVerified] = params;
     const existing = memoryStore.users.find((user) => user.email === email);
     if (existing) {
       const error = new Error('duplicate user');
@@ -179,17 +248,42 @@ function queryMemory(text, params = []) {
       name,
       email,
       role: role || 'Founder',
-      password_hash: passwordHash
+      password_hash: passwordHash,
+      company_id: companyId || null,
+      company_name: companyName || null,
+      company_domain: companyDomain || null,
+      linkedin_company_url: linkedinCompanyUrl || null,
+      company_verified: Boolean(companyVerified)
     };
     memoryStore.users.push(user);
     persistMemoryStore();
-    return createMemoryResult([{ id: user.id, name: user.name, email: user.email, role: user.role }]);
+    return createMemoryResult([{
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      company_id: user.company_id,
+      company_name: user.company_name,
+      company_domain: user.company_domain,
+      linkedin_company_url: user.linkedin_company_url,
+      company_verified: user.company_verified
+    }]);
   }
 
-  if (normalized.includes('SELECT ID, NAME, EMAIL, ROLE FROM USERS WHERE EMAIL = $1 AND PASSWORD_HASH = $2')) {
+  if (normalized.includes('FROM USERS') && normalized.includes('WHERE EMAIL = $1 AND PASSWORD_HASH = $2')) {
     const [email, passwordHash] = params;
     const match = memoryStore.users.find((user) => user.email === email && user.password_hash === passwordHash);
-    return createMemoryResult(match ? [{ id: match.id, name: match.name, email: match.email, role: match.role }] : []);
+    return createMemoryResult(match ? [{
+      id: match.id,
+      name: match.name,
+      email: match.email,
+      role: match.role,
+      company_id: match.company_id,
+      company_name: match.company_name,
+      company_domain: match.company_domain,
+      linkedin_company_url: match.linkedin_company_url,
+      company_verified: match.company_verified
+    }] : []);
   }
 
   if (normalized.includes('DELETE FROM PASSWORD_RESET_TOKENS WHERE USER_ID = $1 AND TOKEN_HASH = $2')) {
@@ -295,7 +389,19 @@ function queryMemory(text, params = []) {
       return createMemoryResult([]);
     }
 
-    return createMemoryResult([{ id: user.id, name: user.name, email: user.email, role: user.role }]);
+    return createMemoryResult([
+      {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        company_id: user.company_id,
+        company_name: user.company_name,
+        company_domain: user.company_domain,
+        linkedin_company_url: user.linkedin_company_url,
+        company_verified: user.company_verified
+      }
+    ]);
   }
 
   throw new Error(`Unsupported query in memory fallback: ${text}`);

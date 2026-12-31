@@ -6,8 +6,9 @@ import MarketplacePage from './pages/MarketplacePage';
 import CompanyProfilePage from './pages/CompanyProfilePage';
 import CompanyOnboardingPage from './pages/CompanyOnboardingPage';
 import PasswordResetPage from './pages/PasswordResetPage';
+import AuthPage from './pages/AuthPage';
 import {
-  adviceRequests,
+  adviceRequests as fallbackAdviceRequests,
   fallbackCompanies,
   fallbackFeed,
   fallbackMeetings,
@@ -45,10 +46,20 @@ function App() {
     return window.localStorage.getItem('pulseboard-token') || '';
   });
   const [authMode, setAuthMode] = useState('login');
-  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '', role: 'Founder' });
+  const [authForm, setAuthForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    role: 'Founder',
+    companyName: '',
+    companyDomain: '',
+    linkedinCompanyUrl: ''
+  });
   const [authMessage, setAuthMessage] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
   const [activeSection, setActiveSection] = useState('profiles');
   const [introRequests, setIntroRequests] = useState([]);
+  const [adviceRequests, setAdviceRequests] = useState(fallbackAdviceRequests);
 
   useEffect(() => {
     const metaDescription = document.querySelector('meta[name="description"]');
@@ -115,8 +126,11 @@ function App() {
 
   useEffect(() => {
     loadPosts();
-    loadNetworkData();
   }, []);
+
+  useEffect(() => {
+    loadNetworkData();
+  }, [token]);
 
   useEffect(() => {
     if (user) {
@@ -143,18 +157,17 @@ function App() {
         const response = await fetch(`${API_URL}/api/auth/me`, {
           headers: { Authorization: `Bearer ${token}` }
         });
+        const data = await response.json().catch(() => ({}));
 
         if (!response.ok) {
-          throw new Error('Session expired');
+          handleSessionExpired(data.error || 'Your session expired. Please sign in again.');
+          return;
         }
 
-        const data = await response.json();
         setUser(data.user);
+        window.localStorage.setItem('pulseboard-user', JSON.stringify(data.user));
       } catch (error) {
-        setUser(null);
-        setToken('');
-        window.localStorage.removeItem('pulseboard-user');
-        window.localStorage.removeItem('pulseboard-token');
+        handleSessionExpired('Unable to validate your session. Please sign in again.');
       }
     }
 
@@ -163,12 +176,21 @@ function App() {
 
   async function handleAuthSubmit(event) {
     event.preventDefault();
+    setAuthSubmitting(true);
 
     try {
       const endpoint = authMode === 'login' ? '/api/auth/login' : '/api/auth/signup';
       const payload = authMode === 'login'
         ? { email: authForm.email, password: authForm.password }
-        : { name: authForm.name, email: authForm.email, password: authForm.password, role: authForm.role };
+        : {
+            name: authForm.name,
+            email: authForm.email,
+            password: authForm.password,
+            role: authForm.role,
+            companyName: authForm.companyName,
+            companyDomain: authForm.companyDomain,
+            linkedinCompanyUrl: authForm.linkedinCompanyUrl
+          };
 
       const response = await fetch(`${API_URL}${endpoint}`, {
         method: 'POST',
@@ -187,12 +209,23 @@ function App() {
       if (data.token) {
         window.localStorage.setItem('pulseboard-token', data.token);
       }
-      setAuthForm({ name: '', email: '', password: '', role: 'Founder' });
+      setAuthForm({
+        name: '',
+        email: '',
+        password: '',
+        role: 'Founder',
+        companyName: '',
+        companyDomain: '',
+        linkedinCompanyUrl: ''
+      });
       const isSignup = authMode === 'signup';
       setAuthMessage(isSignup ? `Welcome aboard, ${data.user.name}` : `Welcome back, ${data.user.name}`);
-      navigate(isSignup ? '/onboarding' : '/app');
+      const redirectTo = location.state?.from || (isSignup ? '/onboarding' : '/app');
+      navigate(isSignup ? '/onboarding' : redirectTo);
     } catch (error) {
       setAuthMessage(error.message);
+    } finally {
+      setAuthSubmitting(false);
     }
   }
 
@@ -267,8 +300,9 @@ function App() {
 
   async function loadNetworkData() {
     try {
+      const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
       const [companiesRes, vendorsRes, meetingsRes, feedRes] = await Promise.all([
-        fetch(`${API_URL}/api/companies/ranked`),
+        fetch(`${API_URL}/api/companies/ranked`, { headers: authHeaders }),
         fetch(`${API_URL}/api/vendors`),
         fetch(`${API_URL}/api/meetings`),
         fetch(`${API_URL}/api/feed`)
@@ -306,16 +340,33 @@ function App() {
       }
 
       if (token) {
-        const introRes = await fetch(`${API_URL}/api/intro-requests`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
+        const [introRes, adviceRes] = await Promise.all([
+          fetch(`${API_URL}/api/intro-requests`, {
+            headers: { Authorization: `Bearer ${token}` }
+          }),
+          fetch(`${API_URL}/api/advice-requests?status=open`, {
+            headers: { Authorization: `Bearer ${token}` }
+          })
+        ]);
+        if (introRes.status === 401 || adviceRes.status === 401) {
+          handleSessionExpired('Your session expired. Please sign in again.');
+          return;
+        }
         if (introRes.ok) {
           setIntroRequests(await introRes.json());
+        }
+        if (adviceRes.ok) {
+          setAdviceRequests(await adviceRes.json());
         }
       }
     } catch (error) {
       console.warn('Failed to load network data', error);
+      setStatus('Some network data could not be loaded. Retry or refresh in a moment.');
     }
+  }
+
+  async function refreshNetworkData() {
+    await loadNetworkData();
   }
 
   async function toggleMetricsSharing(companyId) {
@@ -340,7 +391,14 @@ function App() {
 
       setCompanies((current) =>
         current.map((company) =>
-          company.id === companyId ? updatedCompany : company
+          company.id === companyId
+            ? {
+                ...company,
+                ...updatedCompany,
+                rank: company.rank,
+                metricsVisible: updatedCompany.metricsVisible ?? true
+              }
+            : company
         )
       );
     } catch (error) {
@@ -366,46 +424,41 @@ function App() {
             <LandingPage
               heroStats={heroStats}
               previewFeedItems={previewFeedItems}
-              authMode={authMode}
-              setAuthMode={setAuthMode}
-              authForm={authForm}
-              setAuthForm={setAuthForm}
-              authMessage={authMessage}
-              handleAuthSubmit={handleAuthSubmit}
             />
           }
         />
         <Route
           path="/login"
           element={
-            <LandingPage
-              heroStats={heroStats}
-              previewFeedItems={previewFeedItems}
-              authMode={authMode}
-              setAuthMode={setAuthMode}
+            <AuthPage
+              mode="login"
               authForm={authForm}
               setAuthForm={setAuthForm}
               authMessage={authMessage}
               handleAuthSubmit={handleAuthSubmit}
+              authSubmitting={authSubmitting}
+              apiUrl={API_URL}
             />
           }
         />
         <Route
           path="/signup"
           element={
-            <LandingPage
-              heroStats={heroStats}
-              previewFeedItems={previewFeedItems}
-              authMode={authMode}
-              setAuthMode={setAuthMode}
+            <AuthPage
+              mode="signup"
               authForm={authForm}
               setAuthForm={setAuthForm}
               authMessage={authMessage}
               handleAuthSubmit={handleAuthSubmit}
+              authSubmitting={authSubmitting}
+              apiUrl={API_URL}
             />
           }
         />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route
+          path="*"
+          element={<Navigate to="/login" replace state={{ from: location.pathname }} />}
+        />
       </Routes>
     );
   }
@@ -419,12 +472,14 @@ function App() {
           <DashboardPage
             user={user}
             handleLogout={handleLogout}
+            onSessionExpired={handleSessionExpired}
             heroStats={heroStats}
             activeSection={activeSection}
             setActiveSection={setActiveSection}
             companies={companies}
             meetingsData={meetingsData}
             adviceRequests={adviceRequests}
+            setAdviceRequests={setAdviceRequests}
             status={status}
             posts={posts}
             author={author}
@@ -435,6 +490,8 @@ function App() {
             toggleMetricsSharing={toggleMetricsSharing}
             recommendedVendors={recommendedVendors}
             introRequests={introRequests}
+            token={token}
+            apiUrl={API_URL}
           />
         }
       />
@@ -448,6 +505,7 @@ function App() {
             token={token}
             apiUrl={API_URL}
             handleLogout={handleLogout}
+            onSessionExpired={handleSessionExpired}
           />
         }
       />
@@ -459,6 +517,7 @@ function App() {
             handleLogout={handleLogout}
             apiUrl={API_URL}
             token={token}
+            onSessionExpired={handleSessionExpired}
           />
         }
       />
@@ -470,6 +529,8 @@ function App() {
             handleLogout={handleLogout}
             apiUrl={API_URL}
             token={token}
+            onSessionExpired={handleSessionExpired}
+            onOnboardingComplete={refreshNetworkData}
           />
         }
       />

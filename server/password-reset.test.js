@@ -36,7 +36,7 @@ async function post(baseUrl, endpoint, body) {
 }
 
 async function signup(baseUrl, address) {
-  const response = await post(baseUrl, 'signup', { name: 'Reset Tester', email: address, password: oldPassword });
+  const response = await post(baseUrl, 'signup', { name: 'Reset Tester', email: address, password: oldPassword, role: 'Agent' });
   assert.equal(response.status, 201);
   return response.json();
 }

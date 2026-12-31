@@ -76,3 +76,23 @@ The verification script is meant to be a lightweight smoke test for your local D
 - Backend: Node.js on AWS EC2 or ECS
 - Database: Amazon RDS for PostgreSQL
 - Storage: S3 for media uploads
+
+## Stripe billing setup (Railway)
+To enable paid consultancy milestones in production, set these backend environment variables:
+
+1. STRIPE_SECRET_KEY
+2. STRIPE_WEBHOOK_SECRET
+3. WEB_BASE_URL
+
+Optional API service variable:
+1. STRIPE_MANAGED_PAYMENTS_ENABLED (default false)
+
+Example values:
+- STRIPE_MANAGED_PAYMENTS_ENABLED=false
+
+Webhook endpoint to configure in Stripe:
+- Keep STRIPE_MANAGED_PAYMENTS_ENABLED=false unless your Stripe managed payments setup is fully configured.
+
+Notes:
+- If Stripe keys are not set, checkout falls back to manual funding mode so the workflow still works.
+- Webhook processing is idempotent. Duplicate delivery events are safely ignored.
