@@ -177,7 +177,7 @@ function CompanyOnboardingPage({ user, handleLogout, apiUrl, token, onSessionExp
                 <option value="accepted">Shared with network — show growth, retention, pipeline</option>
               </select>
               <span className="field-hint">
-                Private keeps numbers hidden from other members. Shared makes them visible and improves trust ranking.
+                Private keeps numbers hidden from other members. Shared makes them visible; neither choice affects collaboration reputation.
               </span>
             </label>
 

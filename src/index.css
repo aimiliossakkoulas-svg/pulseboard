@@ -1926,6 +1926,28 @@ button:disabled,
   background: rgba(255, 255, 255, 0.04);
 }
 
+.collaboration-track .profile-card,
+.collaboration-track .profile-edit-form {
+  margin-top: 16px;
+}
+
+.collaboration-track .profile-edit-form h3 {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.collaboration-response {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+
+.collaboration-response label {
+  display: grid;
+  gap: 4px;
+}
+
 .profile-card h2,
 .profile-card h3,
 .profile-card h4 {

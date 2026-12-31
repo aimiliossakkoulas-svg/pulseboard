@@ -93,6 +93,24 @@ CREATE TABLE IF NOT EXISTS company_metrics (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS company_collaborations (
+  id SERIAL PRIMARY KEY,
+  requester_company_id VARCHAR(64) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  partner_company_id VARCHAR(64) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  requester_user_id INTEGER NOT NULL REFERENCES users(id),
+  title VARCHAR(160) NOT NULL,
+  description TEXT NOT NULL,
+  type VARCHAR(30) NOT NULL,
+  evidence_url TEXT,
+  status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  rating INTEGER CHECK (rating BETWEEN 1 AND 5),
+  confirmed_by_user_id INTEGER REFERENCES users(id),
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  confirmed_at TIMESTAMP,
+  CHECK (requester_company_id <> partner_company_id),
+  CHECK (status IN ('pending', 'confirmed', 'declined'))
+);
+
 CREATE TABLE IF NOT EXISTS intro_requests (
   id SERIAL PRIMARY KEY,
   requester_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

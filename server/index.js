@@ -12,6 +12,7 @@ import {
   createAdviceOffer,
   createAdviceRequest,
   createEngagement,
+  createCompanyCollaboration,
   createIntroRequest,
   listAdviceRequests,
   createOrUpdateCompanyOnboarding,
@@ -42,6 +43,7 @@ import {
   markMilestonePaidByReference,
   markUserNotificationRead,
   reserveWebhookEvent,
+  respondToCompanyCollaboration,
   revokeSession,
   scheduleEngagementCall,
   setMilestonePaymentReference,
@@ -514,6 +516,35 @@ app.get('/api/companies/ranked', optionalAuth, async (req, res) => {
   }
 });
 
+app.post('/api/companies/:companyId/collaborations', requireAuth, async (req, res) => {
+  const { companyId } = req.params;
+  if (!COMPANY_ID_PATTERN.test(companyId)) return res.status(400).json({ error: 'Company id is invalid' });
+  try {
+    const collaboration = await createCompanyCollaboration({
+      authUser: req.authUser, companyId, partnerCompanyId: readTrimmedText(req.body?.partnerCompanyId),
+      title: req.body?.title, description: req.body?.description, type: readTrimmedText(req.body?.type),
+      evidenceUrl: typeof req.body?.evidenceUrl === 'string' ? req.body.evidenceUrl.trim() : req.body?.evidenceUrl
+    });
+    return res.status(201).json(collaboration);
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Failed to record collaboration' });
+  }
+});
+
+app.patch('/api/companies/:companyId/collaborations/:collaborationId', requireAuth, async (req, res) => {
+  const { companyId, collaborationId } = req.params;
+  const id = Number(collaborationId);
+  if (!COMPANY_ID_PATTERN.test(companyId) || !Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid company or collaboration id' });
+  try {
+    const collaboration = await respondToCompanyCollaboration({
+      authUser: req.authUser, companyId, collaborationId: id, status: readTrimmedText(req.body?.status), rating: req.body?.rating
+    });
+    return res.json(collaboration);
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Failed to respond to collaboration' });
+  }
+});
+
 app.post('/api/companies/onboarding', requireAuth, async (req, res) => {
   const claimedCompanyName = readTrimmedText(req.authUser?.companyName);
   const requestedCompanyName = readTrimmedText(req.body?.companyName);
@@ -631,7 +662,7 @@ app.patch('/api/companies/:companyId', requireAuth, async (req, res) => {
       summary,
       metricsSharing
     });
-    const profile = await getCompanyProfile(companyId);
+    const profile = await getCompanyProfile(companyId, req.authUser);
     return res.json(profile);
   } catch (error) {
     const status = error.statusCode || 500;

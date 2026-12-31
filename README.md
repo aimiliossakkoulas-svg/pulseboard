@@ -9,6 +9,10 @@ It is a PulseBoard-inspired social platform for ranked company profiles, selecti
 - PostgreSQL schema for storing posts
 - Ready for deployment on AWS with a frontend build and backend service
 
+## B2B collaboration reputation
+
+Company members can record a project, partnership, referral, advisory engagement, or other collaboration from their company profile. The other company confirms or declines it from its own profile and can optionally rate the company that recorded it. Only confirmed work is public or earns reputation; pending requests are visible only to the two companies. The score awards up to 70 points for distinct confirmed partners and up to 30 from partner ratings; metrics and paid placement do not affect it. See [ROADMAP.md](ROADMAP.md#collaboration-reputation-mvp) for the scoring and visibility rules.
+
 ## Setup
 1. Install dependencies:
    npm install

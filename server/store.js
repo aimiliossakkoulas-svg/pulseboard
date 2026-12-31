@@ -12,6 +12,7 @@ const storeFilePath = process.env.STORE_FILE_PATH || path.join(dataDir, 'store.j
 
 const fallbackSessions = [];
 const fallbackCompanyMetrics = [];
+const fallbackCollaborations = [];
 const fallbackIntroRequests = [];
 const fallbackAdviceRequests = [];
 const fallbackAdviceOffers = [];
@@ -32,6 +33,7 @@ let fallbackMilestoneNextId = 1;
 let fallbackCallNextId = 1;
 let fallbackNotificationNextId = 1;
 let fallbackPaymentEventNextId = 1;
+let fallbackCollaborationNextId = 1;
 
 function ensureDataDirectory() {
   if (!fs.existsSync(dataDir)) {
@@ -159,6 +161,10 @@ function loadPersistedFallbackStore() {
     if (Array.isArray(parsed.companyMetrics)) {
       fallbackCompanyMetrics.splice(0, fallbackCompanyMetrics.length, ...parsed.companyMetrics);
     }
+    if (Array.isArray(parsed.collaborations)) {
+      fallbackCollaborations.splice(0, fallbackCollaborations.length, ...parsed.collaborations);
+      fallbackCollaborationNextId = fallbackCollaborations.reduce((max, entry) => Math.max(max, entry.id + 1), 1);
+    }
     if (Array.isArray(parsed.introRequests)) {
       fallbackIntroRequests.splice(0, fallbackIntroRequests.length, ...parsed.introRequests);
       fallbackIntroRequestNextId = fallbackIntroRequests.reduce((max, r) => Math.max(max, r.id + 1), 1);
@@ -224,6 +230,7 @@ function persistFallbackStore() {
         meetings,
         feedItems,
         companyMetrics: fallbackCompanyMetrics,
+        collaborations: fallbackCollaborations,
         introRequests: fallbackIntroRequests,
         adviceRequests: fallbackAdviceRequests,
         adviceOffers: fallbackAdviceOffers,
@@ -295,6 +302,7 @@ const ENGAGEMENT_STATUSES = new Set(['active', 'paused', 'completed']);
 const MESSAGE_CHANNELS = new Set(['chat', 'note', 'call-summary']);
 const MILESTONE_STATUSES = new Set(['planned', 'funded', 'in_progress', 'submitted', 'approved', 'paid']);
 const BILLING_MODELS = new Set(['hourly', 'fixed', 'milestone']);
+const COLLABORATION_TYPES = new Set(['partnership', 'project', 'referral', 'advisory', 'other']);
 
 function clamp01(value) {
   return Math.min(1, Math.max(0, value));
@@ -447,128 +455,67 @@ function getFitTagsForSector(sector) {
   return ['revenue operations'];
 }
 
-function scoreCompany(company, metricContext = {}) {
-  const confidence = clamp01(metricContext.confidence ?? 0.68);
-  const sourceDiversity = clamp01(metricContext.sourceDiversity ?? 0);
-  const verificationStrength = clamp01(metricContext.verificationStrength ?? 0.62);
-
-  const completenessFields = [
-    company.name,
-    company.sector,
-    company.summary,
-    company.growth,
-    company.retention,
-    company.pipeline,
-    company.rating,
-    company.review
-  ];
-  const completeness = clamp((completenessFields.filter(Boolean).length / completenessFields.length) * 100);
-
-  const growthPercent = clamp(parseNumberFromText(company.growth) * 2.5);
-  const retentionPercent = clamp(parseNumberFromText(company.retention));
-  const growthMomentum = clamp((growthPercent * 0.65) + (retentionPercent * 0.35));
-
-  const deals = clamp(parseNumberFromText(company.hubspotMetrics?.deals) * 4.2);
-  const campaigns = clamp(parseNumberFromText(company.hubspotMetrics?.campaigns) * 7.5);
-  const meetingsCount = clamp(parseNumberFromText(company.hubspotMetrics?.meetings) * 2.8);
-  const engagement = clamp((deals * 0.45) + (campaigns * 0.3) + (meetingsCount * 0.25));
-
-  const trustBase = company.metricsSharing === 'accepted' ? 78 : 58;
-  const trustBonus = company.hubspotStatus === 'Connected' ? 15 : 6;
-  const trust = clamp(trustBase + trustBonus);
-
-  const peerReview = clamp(parseRatingOutOfTen(company.rating));
-
-  const weightedScore = clamp(
-    (0.30 * completeness) +
-    (0.25 * growthMomentum) +
-    (0.20 * engagement) +
-    (0.15 * trust) +
-    (0.10 * peerReview)
-  );
-
-  const freshness = company.hubspotStatus === 'Connected' ? 1.03 : 0.98;
-  const sharingModifier = company.metricsSharing === 'accepted' ? 1 : 0.95;
-  const confidenceModifier = 0.88 + (confidence * 0.16);
-  const diversityModifier = 0.94 + (sourceDiversity * 0.06);
-  const verificationModifier = 0.93 + (verificationStrength * 0.07);
-  const finalScore = clamp(Number((weightedScore * freshness * sharingModifier * confidenceModifier * diversityModifier * verificationModifier).toFixed(2)));
-
-  const components = [
-    { key: 'profile', label: 'High profile completeness', value: completeness },
-    { key: 'growth', label: 'Strong growth momentum', value: growthMomentum },
-    { key: 'engagement', label: 'Active HubSpot engagement', value: engagement },
-    { key: 'trust', label: 'Trusted sharing behavior', value: trust },
-    { key: 'review', label: 'Positive peer reviews', value: peerReview }
-  ]
-    .sort((a, b) => b.value - a.value)
-    .slice(0, 2)
-    .map((entry) => entry.label);
-
-  const pipelineMillions = parseCurrencyToMillions(company.pipeline);
-  const tier = finalScore >= 85
-    ? 'Elite signal'
-    : finalScore >= 72
-      ? 'High signal'
-      : pipelineMillions >= 1
-        ? 'Emerging signal'
-        : 'Developing signal';
-
-  return {
-    score: finalScore,
-    tier,
-    reasons: components,
-    breakdown: {
-      profileQuality: Number(completeness.toFixed(2)),
-      growthMomentum: Number(growthMomentum.toFixed(2)),
-      engagementQuality: Number(engagement.toFixed(2)),
-      trustSignal: Number(trust.toFixed(2)),
-      peerReview: Number(peerReview.toFixed(2)),
-      metricConfidence: Number((confidence * 100).toFixed(2)),
-      sourceDiversity: Number((sourceDiversity * 100).toFixed(2)),
-      verificationStrength: Number((verificationStrength * 100).toFixed(2))
+function collaborationSummary(companyId, records) {
+  const confirmed = records.filter((entry) => entry.status === 'confirmed' &&
+    (entry.requesterCompanyId === companyId || entry.partnerCompanyId === companyId));
+  const byPartner = new Map();
+  for (const entry of confirmed) {
+    const partnerId = entry.requesterCompanyId === companyId ? entry.partnerCompanyId : entry.requesterCompanyId;
+    const existing = byPartner.get(partnerId);
+    const rating = entry.requesterCompanyId === companyId && Number.isInteger(entry.rating) ? entry.rating : null;
+    if (!existing || (rating !== null && (existing.rating === null || new Date(entry.confirmedAt) > new Date(existing.confirmedAt)))) {
+      byPartner.set(partnerId, { rating, confirmedAt: entry.confirmedAt });
     }
+  }
+  const ratings = [...byPartner.values()].map((entry) => entry.rating).filter((value) => Number.isInteger(value));
+  const distinctPartners = byPartner.size;
+  const averageRating = ratings.length ? ratings.reduce((sum, value) => sum + value, 0) / ratings.length : null;
+  const collaborationPoints = Math.min(distinctPartners, 5) * 14;
+  const reviewPoints = averageRating === null ? 0 : (averageRating / 5) * 30;
+  return {
+    confirmedCount: confirmed.length,
+    distinctPartners,
+    averageRating: averageRating === null ? null : Number(averageRating.toFixed(2)),
+    ratingCount: ratings.length,
+    collaborationPoints,
+    reviewPoints: Number(reviewPoints.toFixed(2)),
+    score: Number((collaborationPoints + reviewPoints).toFixed(2))
   };
 }
 
-function scoreVendorForCompany(vendor, company) {
+function scoreCompany(companyId, records) {
+  const summary = collaborationSummary(companyId, records);
+  const tier = summary.score >= 70 ? 'Established collaborator' : summary.score >= 35 ? 'Growing collaborator' :
+    summary.score > 0 ? 'Emerging collaborator' : 'No track record yet';
+  const reasons = [];
+  if (summary.distinctPartners) reasons.push(`${summary.distinctPartners} distinct confirmed partner${summary.distinctPartners === 1 ? '' : 's'}`);
+  if (summary.ratingCount) reasons.push(`${summary.averageRating}/5 from ${summary.ratingCount} partner rating${summary.ratingCount === 1 ? '' : 's'}`);
+  if (!reasons.length) reasons.push('No confirmed collaborations yet');
+  return {
+    score: summary.score,
+    tier,
+    reasons,
+    breakdown: { collaborationPoints: summary.collaborationPoints, reviewPoints: summary.reviewPoints },
+    trackRecord: summary
+  };
+}
+
+function scoreVendorForCompany(vendor, company, records) {
   const fitTags = getFitTagsForSector(company.sector);
   const category = String(vendor.category || '').toLowerCase();
   const fit = fitTags.some((tag) => category.includes(tag)) ? 92 : 56;
-
-  const tierToOutcome = {
-    'Featured partner': 90,
-    'Premium access': 82,
-    'Preferred vendor': 76
-  };
-  const outcomeScore = tierToOutcome[vendor.tier] || 70;
-
   const needsHubspot = String(company.hubspotStatus || '').toLowerCase() !== 'connected';
   const serviceCompatibility = needsHubspot && category.includes('hubspot') ? 94 : 78;
-  const availability = vendor.tier === 'Featured partner' ? 74 : 82;
-  const priceAlignment = vendor.tier === 'Premium access' ? 72 : 84;
-
+  const trackRecord = collaborationSummary(vendor.companyId || vendor.id, records);
   const score = clamp(Number((
-    (0.35 * fit) +
-    (0.25 * outcomeScore) +
-    (0.20 * serviceCompatibility) +
-    (0.10 * availability) +
-    (0.10 * priceAlignment)
+    (0.50 * fit) + (0.25 * serviceCompatibility) + (0.25 * trackRecord.score)
   ).toFixed(2)));
-
   const reasons = [
     fit >= 85 ? `Strong ${company.sector} fit` : 'Broad execution fit',
-    outcomeScore >= 85 ? 'Verified premium outcomes' : 'Consistent delivery record',
-    serviceCompatibility >= 90 ? 'Directly supports current stack gaps' : 'Good service compatibility'
+    serviceCompatibility >= 90 ? 'Directly supports current stack gaps' : 'General service compatibility',
+    trackRecord.distinctPartners ? `${trackRecord.distinctPartners} confirmed collaboration partner${trackRecord.distinctPartners === 1 ? '' : 's'}` : 'No confirmed collaboration record yet'
   ];
-
-  return {
-    ...vendor,
-    match: {
-      score,
-      reasons
-    }
-  };
+  return { ...vendor, trackRecord, match: { score, reasons } };
 }
 
 async function queryWithFallback(text, params, fallbackFn) {
@@ -693,6 +640,26 @@ async function bootstrapDatabase() {
         metric_value DOUBLE PRECISION NOT NULL,
         captured_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS company_collaborations (
+        id SERIAL PRIMARY KEY,
+        requester_company_id VARCHAR(64) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+        partner_company_id VARCHAR(64) NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+        requester_user_id INTEGER NOT NULL REFERENCES users(id),
+        title VARCHAR(160) NOT NULL,
+        description TEXT NOT NULL,
+        type VARCHAR(30) NOT NULL,
+        evidence_url TEXT,
+        status VARCHAR(20) NOT NULL DEFAULT 'pending',
+        rating INTEGER CHECK (rating BETWEEN 1 AND 5),
+        confirmed_by_user_id INTEGER REFERENCES users(id),
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        confirmed_at TIMESTAMP,
+        CHECK (requester_company_id <> partner_company_id),
+        CHECK (status IN ('pending', 'confirmed', 'declined'))
       )
     `);
 
@@ -1373,8 +1340,143 @@ export function presentCompaniesForViewer(companies, viewer = null) {
   return (companies || []).map((company) => presentCompanyForViewer(company, viewer));
 }
 
+function collaborationRow(row) {
+  return {
+    id: row.id,
+    requesterCompanyId: row.requester_company_id,
+    partnerCompanyId: row.partner_company_id,
+    requesterUserId: row.requester_user_id,
+    title: row.title,
+    description: row.description,
+    type: row.type,
+    evidenceUrl: row.evidence_url || '',
+    status: row.status,
+    rating: row.rating === null || row.rating === undefined ? null : Number(row.rating),
+    confirmedByUserId: row.confirmed_by_user_id || null,
+    createdAt: row.created_at,
+    confirmedAt: row.confirmed_at || null
+  };
+}
+
+const collaborationColumns = 'id, requester_company_id, partner_company_id, requester_user_id, title, description, type, evidence_url, status, rating, confirmed_by_user_id, created_at, confirmed_at';
+
+function fallbackCollaborationRow(entry) {
+  return {
+    id: entry.id, requester_company_id: entry.requesterCompanyId, partner_company_id: entry.partnerCompanyId,
+    requester_user_id: entry.requesterUserId, title: entry.title, description: entry.description, type: entry.type,
+    evidence_url: entry.evidenceUrl || null, status: entry.status, rating: entry.rating ?? null,
+    confirmed_by_user_id: entry.confirmedByUserId || null, created_at: entry.createdAt, confirmed_at: entry.confirmedAt || null
+  };
+}
+
+async function getCollaborationRecords() {
+  const result = await queryWithFallback(
+    `SELECT ${collaborationColumns} FROM company_collaborations ORDER BY created_at DESC, id DESC`,
+    [],
+    () => ({ rows: fallbackCollaborations.map(fallbackCollaborationRow) })
+  );
+  return result.rows.map(collaborationRow);
+}
+
+function companyError(message, statusCode) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function validateCollaboration({ title, description, type, evidenceUrl }) {
+  if (typeof title !== 'string' || !title.trim() || title.trim().length > 160) throw companyError('Title must be between 1 and 160 characters', 400);
+  if (typeof description !== 'string' || !description.trim() || description.trim().length > 1000) throw companyError('Description must be between 1 and 1000 characters', 400);
+  if (!COLLABORATION_TYPES.has(type)) throw companyError('Choose a valid collaboration type', 400);
+  if (evidenceUrl !== undefined && evidenceUrl !== null && typeof evidenceUrl !== 'string') throw companyError('Evidence must be an HTTPS URL without credentials', 400);
+  if (evidenceUrl) {
+    try {
+      const url = new URL(evidenceUrl);
+      if (url.protocol !== 'https:' || url.username || url.password || evidenceUrl.length > 2000) throw new Error();
+    } catch {
+      throw companyError('Evidence must be an HTTPS URL without credentials', 400);
+    }
+  }
+}
+
+export async function createCompanyCollaboration({ authUser, companyId, partnerCompanyId, title, description, type, evidenceUrl = '' }) {
+  if (!canManageCompany(authUser, companyId) || String(authUser.companyId) !== String(companyId)) throw companyError('You can only record collaborations for your company', 403);
+  if (!partnerCompanyId) throw companyError('Choose a partner company', 400);
+  if (companyId === partnerCompanyId) throw companyError('Choose a different company as your partner', 400);
+  validateCollaboration({ title, description, type, evidenceUrl });
+  const companyList = await getCompanies();
+  if (!companyList.some((entry) => entry.id === companyId) || !companyList.some((entry) => entry.id === partnerCompanyId)) throw companyError('Company or partner not found', 404);
+  const now = new Date().toISOString();
+  const result = await queryWithFallback(
+    `INSERT INTO company_collaborations (requester_company_id, partner_company_id, requester_user_id, title, description, type, evidence_url, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${collaborationColumns}`,
+    [companyId, partnerCompanyId, authUser.id, title.trim(), description.trim(), type, evidenceUrl || null, now],
+    () => {
+      const entry = { id: fallbackCollaborationNextId++, requesterCompanyId: companyId, partnerCompanyId, requesterUserId: authUser.id, title: title.trim(), description: description.trim(), type, evidenceUrl, status: 'pending', rating: null, confirmedByUserId: null, createdAt: now, confirmedAt: null };
+      fallbackCollaborations.push(entry);
+      persistFallbackStore();
+      return { rows: [fallbackCollaborationRow(entry)] };
+    }
+  );
+  const collaboration = collaborationRow(result.rows[0]);
+  const recipients = await query('SELECT id FROM users WHERE company_id = $1', [partnerCompanyId]);
+  await Promise.all(recipients.rows.map((recipient) => createUserNotification({
+    userId: recipient.id, type: 'collaboration-request', title: 'Collaboration confirmation requested',
+    body: `${authUser.name} recorded "${collaboration.title}". Open your company profile to confirm or decline it.`
+  })));
+  return collaboration;
+}
+
+export async function respondToCompanyCollaboration({ authUser, companyId, collaborationId, status, rating = null }) {
+  if (!canManageCompany(authUser, companyId) || String(authUser.companyId) !== String(companyId)) throw companyError('Only the partner company can respond', 403);
+  if (!['confirmed', 'declined'].includes(status)) throw companyError('Status must be confirmed or declined', 400);
+  if (rating !== null && rating !== undefined && (!Number.isInteger(rating) || rating < 1 || rating > 5)) throw companyError('Rating must be between 1 and 5', 400);
+  if (status === 'declined' && rating !== null && rating !== undefined) throw companyError('Only confirmed collaborations can be rated', 400);
+  const records = await getCollaborationRecords();
+  const existing = records.find((entry) => entry.id === collaborationId);
+  if (!existing || existing.partnerCompanyId !== companyId) throw companyError('Collaboration not found for this company', 404);
+  if (existing.status !== 'pending') throw companyError('This collaboration has already been answered', 409);
+  const now = new Date().toISOString();
+  const result = await queryWithFallback(
+    `UPDATE company_collaborations SET status = $3, rating = $4, confirmed_by_user_id = $5, confirmed_at = $6
+     WHERE id = $1 AND partner_company_id = $2 AND status = 'pending' RETURNING ${collaborationColumns}`,
+    [collaborationId, companyId, status, rating ?? null, authUser.id, now],
+    () => {
+      const entry = fallbackCollaborations.find((item) => item.id === collaborationId && item.partnerCompanyId === companyId && item.status === 'pending');
+      if (!entry) return { rows: [] };
+      Object.assign(entry, { status, rating: rating ?? null, confirmedByUserId: authUser.id, confirmedAt: now });
+      persistFallbackStore();
+      return { rows: [fallbackCollaborationRow(entry)] };
+    }
+  );
+  if (!result.rows.length) throw companyError('This collaboration has already been answered', 409);
+  const collaboration = collaborationRow(result.rows[0]);
+  await createUserNotification({
+    userId: collaboration.requesterUserId, type: 'collaboration-response', title: `Collaboration ${status}`,
+    body: `${authUser.name} ${status} "${collaboration.title}".`
+  });
+  return collaboration;
+}
+
+async function companyCollaborations(companyId, viewer, records) {
+  const related = records.filter((entry) => entry.requesterCompanyId === companyId || entry.partnerCompanyId === companyId);
+  const canViewPending = canManageCompany(viewer, companyId) && String(viewer?.companyId) === String(companyId);
+  const visible = related.filter((entry) => entry.status === 'confirmed' || (canViewPending && entry.status === 'pending'));
+  const companyList = await getCompanies();
+  const names = new Map(companyList.map((entry) => [entry.id, entry.name]));
+  return visible.map((entry) => ({
+    id: entry.id, requesterCompanyId: entry.requesterCompanyId, partnerCompanyId: entry.partnerCompanyId,
+    requesterCompanyName: names.get(entry.requesterCompanyId) || entry.requesterCompanyId,
+    partnerCompanyName: names.get(entry.partnerCompanyId) || entry.partnerCompanyId,
+    title: entry.title, description: entry.description, type: entry.type, evidenceUrl: entry.evidenceUrl,
+    status: entry.status, rating: entry.status === 'confirmed' ? entry.rating : null,
+    createdAt: entry.createdAt, confirmedAt: entry.status === 'confirmed' ? entry.confirmedAt : null
+  }));
+}
+
 export async function getRankedCompanies() {
   const companyList = await getCompanies();
+  const records = await getCollaborationRecords();
   const rankedWithMetrics = await Promise.all(
     companyList.map(async (company) => {
       const metrics = await getCompanyMetrics(company.id);
@@ -1382,7 +1484,7 @@ export async function getRankedCompanies() {
 
       return {
         ...metricSnapshot.company,
-        rank: scoreCompany(metricSnapshot.company, metricSnapshot),
+        rank: scoreCompany(company.id, records),
         metricsMeta: {
           confidence: Number((metricSnapshot.confidence * 100).toFixed(2)),
           sourceDiversity: Number((metricSnapshot.sourceDiversity * 100).toFixed(2)),
@@ -1395,12 +1497,12 @@ export async function getRankedCompanies() {
   );
 
   const ranked = rankedWithMetrics
-    .sort((a, b) => b.rank.score - a.rank.score)
+    .sort((a, b) => b.rank.score - a.rank.score || a.name.localeCompare(b.name))
     .map((company, index) => ({
       ...company,
       rank: {
         ...company.rank,
-        position: index + 1
+        position: company.rank.score > 0 ? index + 1 : null
       }
     }));
 
@@ -1414,7 +1516,12 @@ export async function getVendors() {
     () => ({ rows: vendors })
   );
 
-  return result.rows;
+  const companyList = await getCompanies();
+  const records = await getCollaborationRecords();
+  return result.rows.map((vendor) => {
+    const company = companyList.find((entry) => entry.id === vendor.id || entry.id === toCompanyId(vendor.name));
+    return { ...vendor, companyId: company?.id || '', trackRecord: company ? collaborationSummary(company.id, records) : collaborationSummary(vendor.id, records) };
+  });
 }
 
 export async function getRecommendedVendors(companyId) {
@@ -1427,8 +1534,9 @@ export async function getRecommendedVendors(companyId) {
   }
 
   const vendorList = await getVendors();
+  const records = await getCollaborationRecords();
   return vendorList
-    .map((vendor) => scoreVendorForCompany(vendor, company))
+    .map((vendor) => scoreVendorForCompany(vendor, company, records))
     .sort((a, b) => b.match.score - a.match.score);
 }
 
@@ -1442,10 +1550,11 @@ export async function getCompanyProfile(companyId, viewer = null) {
     throw error;
   }
 
-  const [recommendedVendors, companyMeetings, metrics] = await Promise.all([
+  const [recommendedVendors, companyMeetings, metrics, records] = await Promise.all([
     getRecommendedVendors(companyId),
     getMeetings(),
-    getCompanyMetrics(companyId)
+    getCompanyMetrics(companyId),
+    getCollaborationRecords()
   ]);
 
   const presented = presentCompanyForViewer(company, viewer);
@@ -1456,7 +1565,8 @@ export async function getCompanyProfile(companyId, viewer = null) {
     completion: buildProfileCompletion(company),
     recommendedVendors,
     meetings: companyMeetings.filter((meeting) => meeting.companyId === companyId),
-    metrics: metricsVisible ? metrics : []
+    metrics: metricsVisible ? metrics : [],
+    collaborations: await companyCollaborations(companyId, viewer, records)
   };
 }
 

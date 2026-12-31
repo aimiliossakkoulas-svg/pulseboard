@@ -31,7 +31,7 @@ function App() {
     ...vendor,
     match: {
       score: 0,
-      reasons: ['Recommendations will load after profiles are ranked.']
+      reasons: ['Recommendations will load after company profiles are available.']
     }
   })));
   const [meetingsData, setMeetingsData] = useState(fallbackMeetings);
@@ -67,7 +67,7 @@ function App() {
     const pageMeta = {
       '/': {
         title: 'PulseBoard | Trusted Company Network',
-        description: 'Discover ranked company profiles, selective metrics sharing, and premium partner discovery on PulseBoard.'
+        description: 'Discover company collaboration track records, selective metrics sharing, and premium partner discovery on PulseBoard.'
       },
       '/login': {
         title: 'Sign In | PulseBoard',
@@ -99,7 +99,7 @@ function App() {
       },
       '/onboarding': {
         title: 'Company Onboarding | PulseBoard',
-        description: 'Create your company profile and submit baseline metrics for trusted ranking.'
+        description: 'Create your company profile and start building a partner-confirmed collaboration track record.'
       }
     };
 

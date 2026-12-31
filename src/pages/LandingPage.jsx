@@ -3,9 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import LandingHero from '../components/landing/LandingHero';
 
 const PREVIEW_COMPANIES = [
-  { rank: 1, name: 'Nova Insights', sector: 'Analytics', growth: '+35%', retention: '94%', tier: 'High signal', score: 81.6 },
-  { rank: 2, name: 'Alpha Labs', sector: 'SaaS', growth: '+28%', retention: '91%', tier: 'High signal', score: 80.1 },
-  { rank: 3, name: 'Pulse Commerce', sector: 'E-commerce', growth: '+19%', retention: '87%', tier: 'Emerging', score: 63.2 },
+  { rank: 1, name: 'Nova Insights', sector: 'Analytics', collaborations: 5, partners: 4, tier: 'Illustrative example' },
+  { rank: 2, name: 'Alpha Labs', sector: 'SaaS', collaborations: 3, partners: 3, tier: 'Illustrative example' },
+  { rank: 3, name: 'Pulse Commerce', sector: 'E-commerce', collaborations: 2, partners: 2, tier: 'Illustrative example' },
 ];
 
 const MEMBERSHIP_TIERS = [
@@ -14,7 +14,7 @@ const MEMBERSHIP_TIERS = [
     price: 'Free',
     badge: 'tier-free',
     description: 'Get your profile on the network and start building credibility.',
-    features: ['Company profile & ranking', 'Network feed access', '3 metric uploads / month', 'Marketplace browse'],
+    features: ['Company profile & collaboration track record', 'Network feed access', '3 metric uploads / month', 'Marketplace browse'],
   },
   {
     name: 'Growth',
@@ -22,14 +22,14 @@ const MEMBERSHIP_TIERS = [
     badge: 'tier-growth',
     highlight: true,
     description: 'Full visibility controls, richer metrics, and warm partner introductions.',
-    features: ['Unlimited metric uploads', 'Selective sharing controls', 'Priority ranking placement', 'Vendor match recommendations', 'HubSpot & Stripe integrations'],
+    features: ['Unlimited metric uploads', 'Selective sharing controls', 'Collaboration analytics', 'Vendor match recommendations', 'HubSpot & Stripe integrations'],
   },
   {
     name: 'Partner',
     price: '$149 / mo',
     badge: 'tier-partner',
     description: 'Featured placement, deal tracking, and full analytics for serious operators.',
-    features: ['Featured profile placement', 'Deal & intro tracking', 'Advanced network analytics', 'Custom cohort access', 'Dedicated network manager'],
+    features: ['Clearly labeled sponsored placement', 'Deal & intro tracking', 'Advanced network analytics', 'Custom cohort access', 'Dedicated network manager'],
   },
 ];
 
@@ -52,9 +52,9 @@ function LandingPage({ heroStats, previewFeedItems }) {
         <div className="section-header">
           <div>
             <p className="eyebrow">Network rankings</p>
-            <h2 className="section-title">Top profiles in the network</h2>
+            <h2 className="section-title">See what a collaboration track record looks like</h2>
           </div>
-          <span className="section-meta">Updated in real time based on verified signal</span>
+          <span className="section-meta">Illustrative examples, not live rankings</span>
         </div>
         <div className="lp-company-grid">
           {PREVIEW_COMPANIES.map((c) => (
@@ -67,16 +67,16 @@ function LandingPage({ heroStats, previewFeedItems }) {
               <p className="lp-sector">{c.sector}</p>
               <div className="lp-metrics-row">
                 <div className="lp-metric">
-                  <span className="lp-metric-value">{c.growth}</span>
-                  <span className="lp-metric-label">Growth</span>
+                  <span className="lp-metric-value">{c.collaborations}</span>
+                  <span className="lp-metric-label">Confirmed collaborations</span>
                 </div>
                 <div className="lp-metric">
-                  <span className="lp-metric-value">{c.retention}</span>
-                  <span className="lp-metric-label">Retention</span>
+                  <span className="lp-metric-value">{c.partners}</span>
+                  <span className="lp-metric-label">Distinct partners</span>
                 </div>
                 <div className="lp-metric">
-                  <span className="lp-metric-value">{c.score}</span>
-                  <span className="lp-metric-label">Score</span>
+                  <span className="lp-metric-value">✓</span>
+                  <span className="lp-metric-label">Partner-confirmed</span>
                 </div>
               </div>
             </article>
@@ -108,7 +108,7 @@ function LandingPage({ heroStats, previewFeedItems }) {
       <section className="panel narrative-grid" aria-label="Why PulseBoard">
         <article className="narrative-card">
           <p className="eyebrow">The problem</p>
-          <h3>Most business networks reward noise, not verified performance.</h3>
+          <h3>Most business networks reward noise, not a track record.</h3>
           <p>
             Founders and operators are forced to choose between oversharing publicly or staying invisible.
             PulseBoard keeps high-signal collaboration private until trust is established.
@@ -116,10 +116,10 @@ function LandingPage({ heroStats, previewFeedItems }) {
         </article>
         <article className="narrative-card">
           <p className="eyebrow">The shift</p>
-          <h3>Selective visibility turns profile quality into a compounding advantage.</h3>
+          <h3>Partner-confirmed work turns reputation into a compounding advantage.</h3>
           <p>
-            Share growth metrics with approved peers, run focused sessions, and unlock premium partner access
-            based on reputation and real operating context — not follower count.
+            Record projects, referrals, and partnerships, ask the other company to confirm, and earn a reputation
+            based on real collaboration — not follower count or paid ranking.
           </p>
         </article>
       </section>
@@ -127,16 +127,16 @@ function LandingPage({ heroStats, previewFeedItems }) {
       {/* Proof strip */}
       <section className="panel proof-strip" aria-label="Network trust indicators">
         <div className="proof-item">
-          <strong>91%</strong>
-          <span>Average retention across top-ranked profiles</span>
+          <strong>70</strong>
+          <span>Maximum reputation points from distinct confirmed partners</span>
         </div>
         <div className="proof-item">
-          <strong>3.2x</strong>
-          <span>Faster partner discovery vs open marketplace search</span>
+          <strong>30</strong>
+          <span>Maximum points from partner ratings</span>
         </div>
         <div className="proof-item">
-          <strong>42</strong>
-          <span>Active expert-led sessions this month</span>
+          <strong>0</strong>
+          <span>Reputation points for paid placement</span>
         </div>
       </section>
 
@@ -189,7 +189,7 @@ function LandingPage({ heroStats, previewFeedItems }) {
         <article className="step-card">
           <span className="step-index">03</span>
           <h3>Unlock partnerships</h3>
-          <p>Get matched with execution partners and advisors based on verified signal, not cold outreach.</p>
+          <p>Get matched with execution partners and advisors based on confirmed collaboration history, not cold outreach.</p>
         </article>
       </section>
 

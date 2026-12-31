@@ -371,11 +371,12 @@ function DashboardPage({
       <header className="hero hero-with-actions">
         <div className="hero-copy">
           <p className="eyebrow">PulseBoard network</p>
-          <h1>Trusted company profiles, expert reviews, and selective performance sharing.</h1>
+          <h1>Find partners with a track record, not just a profile.</h1>
           <p>Connect with founders, agents, and vendors in a private business network where visibility is earned and metrics stay permission-based.</p>
           <div className="hero-actions">
             <button type="button" onClick={() => { setActiveSection('profiles'); document.getElementById('profiles-section')?.scrollIntoView({ behavior: 'smooth' }); }}>Explore profiles</button>
             <Link to="/onboarding" className="action-link">Onboard company</Link>
+            {user.companyId && <Link to={`/company/${user.companyId}`} className="action-link secondary-action">My company &amp; collaboration requests</Link>}
             <Link to="/marketplace" className="action-link secondary-action" onClick={() => setActiveSection('marketplace')}>View marketplace</Link>
           </div>
           <div className="hero-stats">
@@ -402,11 +403,11 @@ function DashboardPage({
       <section className="panel spotlight">
         <div>
           <p className="eyebrow">Business model</p>
-          <h2>Profiles are ranked by system signals and agent review.</h2>
-          <p>Company visibility is driven by verified performance, engagement, and trusted expert commentary. Marketplace vendors are surfaced through premium placement and partner access.</p>
+          <h2>Reputation is earned through confirmed B2B collaborations.</h2>
+          <p>See which companies have worked together and what partners say. Paid placement is separate and never changes a company’s reputation.</p>
         </div>
         <div className="spotlight-badges">
-          <span>HubSpot metrics</span>
+          <span>Confirmed collaborations</span>
           <span>Selective sharing</span>
           <span>Vendor marketplace</span>
         </div>
@@ -418,7 +419,7 @@ function DashboardPage({
             <p className="eyebrow">Network</p>
             <h2 className="section-title">Company profiles</h2>
           </div>
-          <span className="section-meta">Ranked by verified signal</span>
+          <span className="section-meta">Ranked by partner-confirmed work</span>
         </div>
         <div className="search-bar-row">
           <input
@@ -463,11 +464,12 @@ function DashboardPage({
                     <span className="social-card-sector">{company.sector}</span>
                   </div>
                   <div className="social-card-rank">
-                    <span className="rank-number">#{company.rank?.position || '–'}</span>
-                    <span className={`rank-tier-pill ${company.rank?.tier === 'High signal' ? 'tier-high' : 'tier-emerging'}`}>{company.rank?.tier || 'Signal'}</span>
+                    <span className="rank-number">{company.rank?.position ? `#${company.rank.position}` : '–'}</span>
+                    <span className={`rank-tier-pill ${company.rank?.score > 0 ? 'tier-high' : 'tier-emerging'}`}>{company.rank?.tier || 'No track record yet'}</span>
                   </div>
                 </div>
                 <p className="social-card-summary">{company.summary}</p>
+                <p className="privacy-note">{company.rank?.trackRecord?.confirmedCount || 0} confirmed collaborations · {company.rank?.trackRecord?.distinctPartners || 0} distinct partners</p>
                 <div className="social-card-metrics">
                   <div className="social-metric">
                     <strong>{metricsVisible ? company.growth : 'Private'}</strong>
@@ -482,8 +484,8 @@ function DashboardPage({
                     <span>Pipeline</span>
                   </div>
                   <div className="social-metric">
-                    <strong>★ {company.rating}</strong>
-                    <span>Rating</span>
+                    <strong>{company.rank?.trackRecord?.averageRating ? `${company.rank.trackRecord.averageRating}/5` : '—'}</strong>
+                    <span>Partner rating</span>
                   </div>
                 </div>
                 <div className="social-card-footer">
@@ -510,8 +512,8 @@ function DashboardPage({
                 {isOwnCompany && (
                   <p className="privacy-note">
                     {isShared
-                      ? 'Shared: the network can see your growth, retention, and pipeline. This also strengthens trust ranking.'
-                      : 'Private: others see “Private” instead of your metrics. Ranking still uses your data, with a modest trust impact.'}
+                      ? 'Shared: the network can see your growth, retention, and pipeline. These metrics do not affect your reputation.'
+                      : 'Private: others see “Private” instead of your metrics. Private metrics do not affect your reputation.'}
                   </p>
                 )}
               </article>
@@ -764,23 +766,23 @@ function DashboardPage({
             <p className="eyebrow">Smart matching</p>
             <h2 className="section-title">Companies worth connecting with</h2>
           </div>
-          <span className="section-meta">Ranked by signal strength and network compatibility</span>
+          <span className="section-meta">Ranked by confirmed collaboration history</span>
         </div>
         <div className="suggested-grid">
-          {companies.slice(0, 3).map((company, i) => {
+          {companies.slice(0, 3).map((company) => {
             const growth = parseFloat(company.growth?.replace(/[^0-9.]/g, '') || 0);
             const retention = parseFloat(company.retention?.replace('%', '') || 0);
             const fitReasons = [
-              company.rank?.tier === 'High signal' && 'High signal operator',
-              growth >= 25 && `${company.growth} YoY growth`,
-              retention >= 90 && `${company.retention} retention`,
-              company.hubspotStatus === 'Connected' && 'HubSpot connected',
+              company.rank?.trackRecord?.confirmedCount && `${company.rank.trackRecord.confirmedCount} confirmed collaborations`,
+              company.rank?.trackRecord?.averageRating && `${company.rank.trackRecord.averageRating}/5 partner rating`,
+              company.metricsVisible !== false && growth >= 25 && `${company.growth} YoY growth`,
+              company.metricsVisible !== false && retention >= 90 && `${company.retention} retention`,
               company.metricsSharing === 'accepted' && 'Metrics open to network',
             ].filter(Boolean).slice(0, 3);
             return (
               <article key={company.id} className="suggested-card">
                 <div className="suggested-top">
-                  <span className="suggested-rank">#{i + 1}</span>
+                  <span className="suggested-rank">{company.rank?.position ? `#${company.rank.position}` : '–'}</span>
                   <span className="suggested-tier">{company.rank?.tier || 'Signal'}</span>
                 </div>
                 <h3 className="suggested-name">{company.name}</h3>
@@ -801,7 +803,7 @@ function DashboardPage({
             <p className="eyebrow">Vendor matches</p>
             <h2 className="section-title">Recommended for top profile</h2>
           </div>
-          <span className="section-meta">Ranked by fit, outcomes, and budget alignment</span>
+          <span className="section-meta">Ranked by fit, compatibility, and confirmed collaboration history</span>
         </div>
         <div className="vendor-grid">
           {recommendedVendors.map((vendor) => (

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import CollaborationTrackRecord from '../components/CollaborationTrackRecord';
 
 const METRIC_KEYS = [
   { key: 'growth_percent', label: 'Growth (%)', placeholder: '42' },
@@ -31,13 +32,8 @@ function CompanyProfilePage({ user, handleLogout, apiUrl, token, onSessionExpire
   const [editSaving, setEditSaving] = useState(false);
   const [editMessage, setEditMessage] = useState({ type: '', text: '' });
 
-  const canEdit = Boolean(
-    user
-    && (
-      String(user.role || '') === 'Admin'
-      || (user.companyId && String(user.companyId) === String(companyId))
-    )
-  );
+  const canEdit = Boolean(user?.companyId && String(user.companyId) === String(companyId));
+  const canManage = Boolean(user && (String(user.role || '') === 'Admin' || canEdit));
 
   async function loadProfile() {
     setLoading(true);
@@ -180,7 +176,7 @@ function CompanyProfilePage({ user, handleLogout, apiUrl, token, onSessionExpire
       }
       if (!res.ok) throw new Error(data.error || 'Failed to submit metrics');
       setMetricValues(EMPTY_METRICS);
-      setMetricsMessage({ type: 'success', text: 'Metrics submitted and ranking updated.' });
+      setMetricsMessage({ type: 'success', text: 'Metrics submitted. Collaboration reputation is unchanged.' });
       await loadProfile();
     } catch (err) {
       setMetricsMessage({ type: 'error', text: err.message });
@@ -198,7 +194,7 @@ function CompanyProfilePage({ user, handleLogout, apiUrl, token, onSessionExpire
         <div className="hero-copy">
           <p className="eyebrow">Company profile</p>
           <h1>{profile?.company?.name || 'Company detail view'}</h1>
-          <p>View ranking logic, trust signals, related sessions, and vendor matches for this company profile.</p>
+          <p>View partner-confirmed collaborations, trust signals, related sessions, and vendor matches.</p>
           <div className="hero-actions">
             <Link to="/app" className="action-link">Back to dashboard</Link>
             <Link to="/marketplace" className="action-link secondary-action">View marketplace</Link>
@@ -252,8 +248,8 @@ function CompanyProfilePage({ user, handleLogout, apiUrl, token, onSessionExpire
                 <h2>{profile.company.name}</h2>
                 <p>{profile.company.summary}</p>
                 <div className="profile-badges">
-                  <span className="pill">#{profile.company.rank.position} · {profile.company.rank.tier}</span>
-                  <span className="pill">★ {profile.company.rating}</span>
+                  <span className="pill">{profile.company.rank.position ? `#${profile.company.rank.position} · ` : ''}{profile.company.rank.tier}</span>
+                  <span className="pill">{profile.company.rank.trackRecord.averageRating === null ? 'No partner ratings yet' : `★ ${profile.company.rank.trackRecord.averageRating}/5 partner rating`}</span>
                   <span className={`pill ${profile.company.metricsSharing === 'accepted' ? 'pill-success' : 'pill-neutral'}`}>
                     {profile.company.metricsSharing === 'accepted' ? 'Shared with network' : 'Private metrics'}
                   </span>
@@ -286,14 +282,15 @@ function CompanyProfilePage({ user, handleLogout, apiUrl, token, onSessionExpire
               </article>
 
               <article className="profile-card">
-                <h3>Ranking breakdown</h3>
+                <h3>Collaboration reputation</h3>
                 <p className="ranking-score">Score: {profile.company.rank.score}</p>
+                <p>Earn up to 70 points from distinct confirmed partners and 30 from their ratings. Repeated work with the same partner counts in history, not toward that cap.</p>
                 <ul className="vendor-reasons">
-                  <li>Profile quality: {profile.company.rank.breakdown.profileQuality}</li>
-                  <li>Growth momentum: {profile.company.rank.breakdown.growthMomentum}</li>
-                  <li>Engagement quality: {profile.company.rank.breakdown.engagementQuality}</li>
-                  <li>Trust signal: {profile.company.rank.breakdown.trustSignal}</li>
-                  <li>Peer review: {profile.company.rank.breakdown.peerReview}</li>
+                  <li>Confirmed collaborations: {profile.company.rank.trackRecord.confirmedCount}</li>
+                  <li>Distinct partners: {profile.company.rank.trackRecord.distinctPartners}</li>
+                  <li>Collaboration points: {profile.company.rank.breakdown.collaborationPoints}/70</li>
+                  <li>Partner review points: {profile.company.rank.breakdown.reviewPoints}/30</li>
+                  <li>Average partner rating: {profile.company.rank.trackRecord.averageRating === null ? 'No ratings yet' : `${profile.company.rank.trackRecord.averageRating}/5`}</li>
                 </ul>
                 <h4 className="profile-subtitle">Top reasons</h4>
                 <ul className="vendor-reasons">
@@ -304,7 +301,9 @@ function CompanyProfilePage({ user, handleLogout, apiUrl, token, onSessionExpire
               </article>
             </section>
 
-            {canEdit && (
+            <CollaborationTrackRecord companyId={companyId} collaborations={profile.collaborations} canEdit={canEdit} token={token} apiUrl={apiUrl} onChange={loadProfile} onSessionExpired={onSessionExpired} />
+
+            {canManage && (
               <section className="panel">
                 <div className="section-header">
                   <h2>Edit profile</h2>
@@ -378,7 +377,7 @@ function CompanyProfilePage({ user, handleLogout, apiUrl, token, onSessionExpire
             <section className="panel">
               <div className="section-header">
                 <h2>Vendor matches for {profile.company.name}</h2>
-                <span>Explainable matching based on fit, outcomes, compatibility, and budget alignment</span>
+                <span>Explainable matching based on fit, compatibility, and confirmed collaboration history</span>
               </div>
               <div className="vendor-grid">
                 {profile.recommendedVendors.length === 0 && (
@@ -402,11 +401,11 @@ function CompanyProfilePage({ user, handleLogout, apiUrl, token, onSessionExpire
                 ))}
               </div>
             </section>
-            {canEdit && (
+            {canManage && (
               <section className="panel">
                 <div className="section-header">
                   <h2>Upload metrics</h2>
-                  <span>Submitted data updates the ranking score immediately</span>
+                  <span>Optional private benchmarks; metrics do not affect collaboration reputation</span>
                 </div>
                 <form className="metrics-upload-form" onSubmit={handleMetricsSubmit} noValidate>
                   <div className="metrics-source-row">

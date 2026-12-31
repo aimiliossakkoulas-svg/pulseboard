@@ -234,6 +234,11 @@ function queryMemory(text, params = []) {
     return createMemoryResult(match ? [{ id: match.id }] : []);
   }
 
+  if (normalized.includes('SELECT ID FROM USERS WHERE COMPANY_ID = $1')) {
+    const [companyId] = params;
+    return createMemoryResult(memoryStore.users.filter((user) => user.company_id === companyId).map((user) => ({ id: user.id })));
+  }
+
   if (normalized.includes('INSERT INTO USERS')) {
     const [name, email, passwordHash, role, companyId, companyName, companyDomain, linkedinCompanyUrl, companyVerified] = params;
     const existing = memoryStore.users.find((user) => user.email === email);

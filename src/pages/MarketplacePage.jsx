@@ -1,43 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-const VENDOR_IMPACT = {
-  'HubSpot automation':    { low: 0.10, high: 0.18, label: 'pipeline conversion lift' },
-  'Revenue operations':    { low: 0.15, high: 0.22, label: 'pipeline uplift' },
-  'Marketing operations':  { low: 0.08, high: 0.18, label: 'pipeline generated' },
-};
-
 const ALL_CATEGORIES = ['All', 'HubSpot automation', 'Revenue operations', 'Marketing operations'];
 const ALL_TIERS = ['All', 'Featured partner', 'Premium access', 'Preferred vendor'];
 
-function parsePipelineValue(str) {
-  const match = str?.replace(/[$,]/g, '').match(/([\d.]+)([MKB]?)/i);
-  if (!match) return 0;
-  const n = parseFloat(match[1]);
-  const u = match[2]?.toUpperCase();
-  return u === 'M' ? n * 1e6 : u === 'K' ? n * 1e3 : u === 'B' ? n * 1e9 : n;
-}
-
-function formatMoney(n) {
-  if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
-  if (n >= 1e3) return `$${Math.round(n / 1e3)}K`;
-  return `$${Math.round(n)}`;
-}
-
-function getPipelineImpact(category, pipelineStr) {
-  const rule = VENDOR_IMPACT[category];
-  if (!rule) return null;
-  const base = parsePipelineValue(pipelineStr);
-  if (!base) return null;
-  return {
-    range: `${formatMoney(base * rule.low)}\u2013${formatMoney(base * rule.high)}`,
-    label: rule.label,
-  };
-}
-
 function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout, onSessionExpired }) {
-  const topCompany = companies?.[0];
-  const referencePipeline = topCompany?.pipeline || '$2.5M';
+  const topCompany = companies?.find((company) => company.rank?.score > 0);
 
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [tierFilter, setTierFilter] = useState('All');
@@ -176,7 +144,7 @@ function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout
         <div className="hero-copy">
           <p className="eyebrow">Marketplace</p>
           <h1>Vendors that move the pipeline, not just the conversation.</h1>
-          <p>Every partner is matched on fit, delivery record, and sector compatibility. See projected pipeline impact before you connect.</p>
+          <p>Every partner is matched on fit, compatibility, and partner-confirmed collaboration history. Paid tiers are labeled separately.</p>
           <div className="hero-actions">
             <Link to="/app" className="action-link">Back to dashboard</Link>
           </div>
@@ -196,12 +164,12 @@ function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout
       {topCompany && (
         <section className="panel mp-context-bar">
           <div className="mp-context-left">
-            <p className="eyebrow">Pipeline benchmark</p>
-            <p className="mp-context-note">Impact estimates are based on <strong>{topCompany.name}</strong>&apos;s current pipeline of <strong>{referencePipeline}</strong> &mdash; the top-ranked profile in your network.</p>
+            <p className="eyebrow">Collaboration benchmark</p>
+            <p className="mp-context-note"><strong>{topCompany.name}</strong> leads the network in confirmed collaboration reputation. Pipeline figures are not vendor impact guarantees.</p>
           </div>
           <div className="mp-context-stats">
-            <div className="mp-context-stat"><strong>{topCompany.growth}</strong><span>Growth</span></div>
-            <div className="mp-context-stat"><strong>{topCompany.retention}</strong><span>Retention</span></div>
+            <div className="mp-context-stat"><strong>{topCompany.rank.trackRecord?.confirmedCount || 0}</strong><span>Confirmed collaborations</span></div>
+            <div className="mp-context-stat"><strong>{topCompany.rank.trackRecord?.distinctPartners || 0}</strong><span>Distinct partners</span></div>
             <div className="mp-context-stat"><strong>#{topCompany.rank?.position || '—'}</strong><span>Rank</span></div>
           </div>
         </section>
@@ -247,7 +215,6 @@ function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout
             </p>
           )}
           {filtered.map((vendor) => {
-            const impact = getPipelineImpact(vendor.category, referencePipeline);
             const isPending = Boolean(pendingRequests[vendor.id]);
             const isOpen = openForm === vendor.id;
             const isConsultOpen = openConsultForm === vendor.id;
@@ -259,15 +226,10 @@ function MarketplacePage({ user, vendors, companies, token, apiUrl, handleLogout
                       <h3 className="mp-list-name">{vendor.name}</h3>
                       <span className="mp-vendor-category">{vendor.category}</span>
                     </div>
-                    <span className="mp-tier-badge">{vendor.tier}</span>
+                    <span className="mp-tier-badge">{vendor.tier} · Placement tier</span>
                   </div>
                   <p className="mp-list-desc">{vendor.description}</p>
-                  {impact && (
-                    <div className="mp-impact-inline">
-                      <span className="mp-impact-label">{impact.label}</span>
-                      <strong className="mp-impact-range">{impact.range}</strong>
-                    </div>
-                  )}
+                  <p className="mp-list-desc">{vendor.trackRecord?.confirmedCount || 0} partner-confirmed collaborations · {vendor.trackRecord?.distinctPartners || 0} distinct partners</p>
                 </div>
                 <div className="mp-list-actions">
                   {isPending ? (

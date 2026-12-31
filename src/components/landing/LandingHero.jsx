@@ -25,8 +25,8 @@ function LandingHero({ heroStats, onSignupClick, onSigninClick }) {
           <div className="landing-trust-block" aria-label="Trust signals">
             <div className="landing-trust-icon" aria-hidden="true">&#9670;</div>
             <div className="landing-trust-copy">
-              <strong>Verified operator network</strong>
-              <span>Profiles ranked on real metrics — not follower counts. Private by default until you choose to share.</span>
+              <strong>Partner-confirmed reputation</strong>
+              <span>Build a B2B collaboration track record. The other company confirms the work; payment never improves your score.</span>
             </div>
           </div>
         </div>

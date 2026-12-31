@@ -39,6 +39,13 @@ PulseBoard can monetize through a multi-sided model that expands as the network 
 
 This creates a model where revenue is tied to trust, workflow depth, and marketplace liquidity rather than pure advertising or low-quality traffic volume.
 
+### Collaboration reputation (MVP)
+- A company records a B2B project, partnership, referral, advisory engagement, or other collaboration and selects another company on PulseBoard.
+- The other company confirms or declines it from its own profile. Only confirmed work is public or earns reputation; pending requests are visible only to the two companies. The confirming company can add an optional 1–5 rating for the company that recorded the collaboration.
+- Reputation awards 14 points per distinct confirmed partner (up to 70), plus up to 30 points from the average of the latest available rating received from each distinct partner. Repeated work remains in the history but does not increase the distinct-partner score. Companies without confirmed work are unranked; ties use company name.
+- Profile completeness, private/shared metrics, HubSpot activity, and paid placement do not change the reputation score. Vendor matching uses fit, compatibility, and any confirmed history linked to that vendor’s company profile; paid tiers are labeled separately.
+- Public evidence links are optional and must be HTTPS; private business data should not be posted there. Ratings are labeled as partner ratings, not independent audits.
+
 ## Go-To-Market
 PulseBoard should enter through a narrow, high-context wedge rather than a broad social launch.
 
